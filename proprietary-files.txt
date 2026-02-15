@@ -115,7 +115,6 @@ vendor/lib64/soundfx/libquasar.so
 vendor/lib64/soundfx/libshoebox.so
 
 # Audio configs
-vendor/etc/default_volume_tables.xml
 vendor/etc/sec_audio_volume_curve.xml
 
 # Bluetooth (audio) - from salami (OnePlus 11) CPH2449_16.0.5.1301(EX01)
