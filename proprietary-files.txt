@@ -817,9 +817,6 @@ vendor/lib64/libsimba.media.samsung.so
 vendor/lib64/libstagefright_foundation_vendor.so
 vendor/lib64/qti.video.utils.videobufferlayout.so
 
-# Memory
-vendor/lib64/libvmmem.so
-
 # NFC
 vendor/etc/libese-nxp.conf
 vendor/etc/libnfc-nxp.conf
