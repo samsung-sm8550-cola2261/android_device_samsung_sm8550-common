@@ -44,4 +44,6 @@ set_prop(rild, vendor_data_shsusr_prop)
 
 dontaudit rild { default_prop system_prop }:file { read open getattr map };
 
+get_prop(rild, vendor_radio_prop)
+
 set_prop(rild, vendor_cs_call_state_prop)
