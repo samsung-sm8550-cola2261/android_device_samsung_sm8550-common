@@ -2,6 +2,8 @@
 //
 // Wrap Samsung libsec-ril.so without replacing its private callback table.
 
+#define LOG_TAG "sec-ril-shim"
+
 #include <dlfcn.h>
 
 #include <chrono>
@@ -79,7 +81,7 @@ static bool validSocket(RIL_SOCKET_ID socket) {
 static void publishCalls() {
     ++gCalls.sequence;
     if (property_set(samsung::ril::kCallStateProperty, gCalls.encode().c_str()) != 0) {
-        ALOGE("sec-ril-shim: failed to publish CS call state");
+        ALOGE("failed to publish CS call state");
     }
 }
 
@@ -179,7 +181,7 @@ static void shimOnRequestComplete(RIL_Token token, RIL_Errno error,
                 return;
             }
         }
-        ALOGW("sec-ril-shim: invalid SMSC response on socket %d", pending.socket);
+        ALOGW("invalid SMSC response on socket %d", pending.socket);
         gRealEnv->OnRequestComplete(token, RIL_E_INVALID_RESPONSE, nullptr, 0);
         return;
     }
@@ -191,10 +193,10 @@ static void* getRealHandle() {
         return gRealHandle;
     }
 
-    ALOGI("sec-ril-smsc-shim: loading %s", kRealPath);
+    ALOGI("loading %s", kRealPath);
     gRealHandle = dlopen(kRealPath, RTLD_NOW);
     if (gRealHandle == nullptr) {
-        ALOGE("sec-ril-smsc-shim: dlopen failed: %s", dlerror());
+        ALOGE("dlopen failed: %s", dlerror());
     }
 
     return gRealHandle;
@@ -210,7 +212,7 @@ static RilInit getRealInit(const char* name) {
     auto realInit = reinterpret_cast<RilInit>(dlsym(realHandle, name));
     const char* error = dlerror();
     if (error != nullptr) {
-        ALOGE("sec-ril-smsc-shim: dlsym %s failed: %s", name, error);
+        ALOGE("dlsym %s failed: %s", name, error);
         return nullptr;
     }
 
@@ -267,7 +269,7 @@ static void shimOnRequest(
         std::string pdu;
         size_t length = strnlen(sms[0], 129);
         if (length > 128 || !samsung::ril::normalizeSmscPdu({sms[0], length}, &pdu)) {
-            ALOGW("sec-ril-shim: invalid SMSC for request %d on socket %d", request, socketId);
+            ALOGW("invalid SMSC for request %d on socket %d", request, socketId);
             gRealEnv->OnRequestComplete(token, RIL_E_INVALID_ARGUMENTS, nullptr, 0);
             return;
         }
@@ -308,14 +310,14 @@ extern "C" const RIL_RadioFunctions* RIL_Init(
     }
     const RIL_RadioFunctions* real = realRilInit(&gShimEnv, argc, argv);
     if (real == nullptr) {
-        ALOGE("sec-ril-smsc-shim: invalid real RIL function table");
+        ALOGE("invalid real RIL function table");
         return real;
     }
 
     auto* realPrefix = reinterpret_cast<SamsungRilFunctionsPrefix*>(
             const_cast<RIL_RadioFunctions*>(real));
     if (realPrefix->onRequest == nullptr) {
-        ALOGE("sec-ril-smsc-shim: real onRequest is null");
+        ALOGE("real onRequest is null");
         return real;
     }
 
@@ -323,11 +325,11 @@ extern "C" const RIL_RadioFunctions* RIL_Init(
         gRealOnRequest = realPrefix->onRequest;
         realPrefix->onRequest = shimOnRequest;
     } else if (gRealOnRequest == nullptr) {
-        ALOGE("sec-ril-smsc-shim: missing saved real onRequest");
+        ALOGE("missing saved real onRequest");
         return nullptr;
     }
 
-    ALOGI("sec-ril-smsc-shim: installed SMSC and CS call-state shim");
+    ALOGI("installed SMSC and CS call-state shim");
     return real;
 }
 
