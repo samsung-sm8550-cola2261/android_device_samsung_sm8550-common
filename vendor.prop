@@ -72,7 +72,7 @@ ro.crypto.metadata_init_delete_all_keys.enabled=true
 dalvik.vm.dex2oat64.enabled=true
 
 # Display
-persist.sys.sf.color_mode=0
+persist.sys.sf.color_mode=9
 persist.sys.sf.hs_mode=0
 ro.camera.disableJpegR=true
 vendor.display.allow_3d_adaptive_tm_external=1
