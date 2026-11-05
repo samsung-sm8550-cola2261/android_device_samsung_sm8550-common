@@ -117,6 +117,14 @@ vendor/lib64/soundfx/libshoebox.so
 # Audio configs
 vendor/etc/sec_audio_volume_curve.xml
 
+# Bluetooth (audio) - from salami (OnePlus 11) CPH2449_16.0.5.1301(EX01)
+vendor/lib64/btaudio_offload_if.so|361e14ebbf6889c9020489ff2c1ac53d4f1d02e0
+vendor/lib64/hw/android.hardware.bluetooth.audio-impl-qti.so|6878b64805fbc187e101d400dbc0406692b14544
+vendor/lib64/hw/audio.bluetooth_qti.default.so|8c82d02d90aa4a1808f4d4b310d314e30a6bd13a
+vendor/lib64/libbluetooth_audio_session_aidl_qti.so|aa1dcd48ee44890faa88ea9ea91fdfdf24ef25e0
+vendor/lib64/libbluetooth_audio_session_qti.so|3390457e2ea7570d2dd76b0a3ce6359e30d41543
+vendor/lib64/libbluetooth_audio_session_qti_2_1.so|477a9a07da0612f8d19b40fb9ecc15cc369a61a5
+
 # CDSP
 vendor/bin/cdsprpcd
 vendor/etc/init/vendor.qti.cdsprpc-service.rc
