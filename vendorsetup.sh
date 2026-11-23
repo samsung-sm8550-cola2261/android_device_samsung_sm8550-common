@@ -46,3 +46,7 @@ update_repo() {
 # Replace ImsMedia
 update_repo \
     "ImsMedia" "evox-cnb" "https://github.com/samsung-sm8550-cola2261/ImsMedia" "packages/modules/ImsMedia"
+
+# Replace ImsStack
+update_repo \
+    "ImsStack" "evox-cnb" "https://github.com/samsung-sm8550-cola2261/ImsStack" "packages/modules/ImsStack"
