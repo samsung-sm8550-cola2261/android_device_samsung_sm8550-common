@@ -185,9 +185,6 @@ PRODUCT_COPY_FILES += \
 # HWUI
 TARGET_USES_VULKAN := true
 
-# IMS
-$(call inherit-product, hardware/lineage/generic-ims/ims.mk)
-
 # IPACM
 PRODUCT_PACKAGES += \
     ipacm \
