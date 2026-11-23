@@ -302,7 +302,6 @@ PRODUCT_SOONG_NAMESPACES += \
 PRODUCT_ENFORCE_RRO_TARGETS := *
 PRODUCT_PACKAGES += \
     CarrierConfigResCommon \
-    CarrierSettingsResCommon \
     FrameworksResCommon \
     FrameworksResSamsung \
     FrameworksResTarget \
