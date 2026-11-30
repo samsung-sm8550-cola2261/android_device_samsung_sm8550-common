@@ -1,0 +1,43 @@
+From 8b710f9c0d23ccf6f27eff62e5eb43ea3706b839 Mon Sep 17 00:00:00 2001
+From: cola2261 <cola2261q@gmail.com>
+Date: Tue, 1 Dec 2026 03:09:59 +0500
+Subject: [PATCH 1/2] Revert "SystemUI: Fix torch tile stuck unavailable after
+ boot"
+
+This reverts commit d00cd79b907ed2df8049eb57b5da540bd8b91d04
+
+Change-Id: I7ddd70f486e7ec39c02cec8b55aafd1fd3d452a9
+---
+ .../flashlight/data/repository/FlashlightRepository.kt   | 9 +--------
+ 1 file changed, 1 insertion(+), 8 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/flashlight/data/repository/FlashlightRepository.kt b/packages/SystemUI/src/com/android/systemui/flashlight/data/repository/FlashlightRepository.kt
+index 14065ee43..918829ec9 100644
+--- a/packages/SystemUI/src/com/android/systemui/flashlight/data/repository/FlashlightRepository.kt
++++ b/packages/SystemUI/src/com/android/systemui/flashlight/data/repository/FlashlightRepository.kt
+@@ -182,13 +182,6 @@ constructor(
+     private fun updateReconnect() {
+         bgScope.launch {
+             delay(RECONNECT_COOLDOWN)
+-            RECONNECT_COOLDOWN = when (RECONNECT_COOLDOWN) {
+-                2.seconds -> 5.seconds
+-                5.seconds -> 10.seconds
+-                10.seconds -> 15.seconds
+-                15.seconds -> 30.seconds
+-                else -> RECONNECT_COOLDOWN
+-            }
+             canAttemptReconnect.set(true)
+         }
+     }
+@@ -478,7 +471,7 @@ constructor(
+ 
+     private companion object {
+         private const val BASE_TORCH_LEVEL = 1
+-        private var RECONNECT_COOLDOWN = 2.seconds
++        private val RECONNECT_COOLDOWN = 30.seconds
+         private val RECONNECT_TIMEOUT = 2.seconds
+     }
+ }
+-- 
+2.56.0
+
