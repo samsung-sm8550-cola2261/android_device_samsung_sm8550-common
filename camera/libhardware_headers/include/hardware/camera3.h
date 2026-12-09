@@ -1758,6 +1758,24 @@ typedef struct camera3_stream {
      */
     const char* physical_camera_id;
 
+#ifdef CAMERA_UNIHAL_SM8550
+    // Recovered from UniCamera3Stream accessors in unihal_android.so
+    uint32_t reserved_sec_30;
+    uint32_t num_sensor_pixel_modes_used;
+    int** sensor_pixel_modes;
+    uint64_t reserved_sec_40;
+    uint64_t stream_use_case;
+    int32_t dynamic_range_profile;
+    uint32_t reserved_sec_54;
+    uint64_t stream_timestamp;
+    struct {
+        int min;
+        int max;
+    } fps;
+    void* reserved[6];
+    int32_t stream_id;
+    uint32_t reserved_sec_9c;
+#else
     /* reserved for future use */
     void* reserved[6];
 
@@ -1770,6 +1788,7 @@ typedef struct camera3_stream {
 
 #ifdef CAMERA_NEEDS_SEC_RESERVED_FIELD
     char reserved_sec[0x28];
+#endif
 #endif
 
 } camera3_stream_t;
@@ -1828,6 +1847,12 @@ typedef struct camera3_stream_configuration {
      * accordingly.
      */
     const camera_metadata_t* session_parameters;
+
+#ifdef CAMERA_UNIHAL_SM8550
+    // PImpl<camera3_stream_configuration>::Size() == 0x28.
+    uint64_t reserved_sec_unihal;
+#endif
+
 } camera3_stream_configuration_t;
 
 /**
@@ -1933,6 +1958,12 @@ typedef struct camera3_stream_buffer {
      * is transferred back immediately upon the call of process_capture_result.
      */
     int release_fence;
+
+#ifdef CAMERA_UNIHAL_SM8550
+    // UniCamera3StreamBuffer::GetPriv/SetPriv at 0x20; array stride 0x28.
+    uint32_t reserved_sec_1c;
+    void* priv;
+#endif
 
 } camera3_stream_buffer_t;
 
@@ -2137,6 +2168,10 @@ typedef struct camera3_shutter_msg {
      * metadata's sensor exposure start timestamp.
      */
     uint64_t timestamp;
+
+#ifdef CAMERA_UNIHAL_SM8550
+    uint64_t reserved_sec_unihal;
+#endif
 
 } camera3_shutter_msg_t;
 
@@ -2506,6 +2541,13 @@ typedef struct camera3_capture_request {
      */
     const camera_metadata_t** physcam_settings;
 
+#ifdef CAMERA_UNIHAL_SM8550
+    uint32_t input_width;
+    uint32_t input_height;
+    // PImpl<camera3_capture_request>::Size() == 0x78.
+    uint8_t reserved_sec_unihal[0x30];
+#endif
+
 } camera3_capture_request_t;
 
 /**
@@ -2713,6 +2755,11 @@ typedef struct camera3_capture_result {
      * physcam_ids. The length of the array is num_physcam_metadata.
      */
     const camera_metadata_t** physcam_metadata;
+
+#ifdef CAMERA_UNIHAL_SM8550
+    // PImpl<camera3_capture_result>::Size() == 0x50.
+    uint8_t reserved_sec_unihal[0x10];
+#endif
 
 } camera3_capture_result_t;
 
@@ -3535,7 +3582,12 @@ typedef struct camera3_device_ops {
                                        const camera_metadata_t* new_session_params);
 
     /* reserved for future use */
+#ifdef CAMERA_UNIHAL_SM8550
+    int (*set_parameter)(const struct camera3_device*, const char*);
+    void* reserved[5];
+#else
     void* reserved[6];
+#endif
 } camera3_device_ops_t;
 
 /**********************************************************************

@@ -16,6 +16,36 @@
 #include <cutils/properties.h>
 #include <cutils/trace.h>
 
+#ifdef CAMERA_UNIHAL_SM8550
+#include <cstddef>
+// Verify the recovered Samsung UniHAL LP64 ABI.
+static_assert(sizeof(void*) == 8);
+// Camera module
+static_assert(sizeof(camera_module_t) == 0x180);
+static_assert(offsetof(camera_module_t, init) == 0x140);
+// Camera stream
+static_assert(sizeof(camera3_stream_t) == 0xA0);
+static_assert(offsetof(camera3_stream_t, usage) == 0x10);
+static_assert(offsetof(camera3_stream_t, stream_use_case) == 0x48);
+static_assert(offsetof(camera3_stream_t, dynamic_range_profile) == 0x50);
+static_assert(offsetof(camera3_stream_t, reserved) == 0x68);
+static_assert(offsetof(camera3_stream_t, stream_id) == 0x98);
+// Stream configuration
+static_assert(sizeof(camera3_stream_configuration_t) == 0x28);
+// Stream buffer
+static_assert(sizeof(camera3_stream_buffer_t) == 0x28);
+static_assert(offsetof(camera3_stream_buffer_t, priv) == 0x20);
+// Capture request
+static_assert(sizeof(camera3_capture_request_t) == 0x78);
+static_assert(offsetof(camera3_capture_request_t, input_width) == 0x40);
+static_assert(offsetof(camera3_capture_request_t, input_height) == 0x44);
+// Capture result
+static_assert(sizeof(camera3_capture_result_t) == 0x50);
+// Device operations
+static_assert(sizeof(camera3_device_ops_t) == 0x80);
+static_assert(offsetof(camera3_device_ops_t, set_parameter) == 0x50);
+#endif
+
 namespace android {
 namespace hardware {
 namespace camera {
@@ -964,7 +994,7 @@ bool CameraDeviceSession::preProcessConfigurationLocked(
         int id = requestedConfiguration.streams[i].id;
 
         if (mStreamMap.count(id) == 0) {
-            Camera3Stream stream;
+            Camera3Stream stream{};
             convertFromAidl(requestedConfiguration.streams[i], &stream);
             mStreamMap[id] = stream;
             mPhysicalCameraIdMap[id] = requestedConfiguration.streams[i].physicalCameraId;
@@ -1168,7 +1198,7 @@ Status CameraDeviceSession::processOneCaptureRequest(const CaptureRequest& reque
         return status;
     }
 
-    camera3_capture_request_t halRequest;
+    camera3_capture_request_t halRequest{};
     halRequest.frame_number = request.frameNumber;
 
     bool converted = true;
@@ -1230,6 +1260,10 @@ Status CameraDeviceSession::processOneCaptureRequest(const CaptureRequest& reque
                             &bufCache);
             bufCache.stream->physical_camera_id = mPhysicalCameraIdMap[streamId].c_str();
             halRequest.input_buffer = &bufCache;
+#ifdef CAMERA_UNIHAL_SM8550
+            halRequest.input_width = bufCache.stream->width;
+            halRequest.input_height = bufCache.stream->height;
+#endif
         } else {
             halRequest.input_buffer = nullptr;
         }

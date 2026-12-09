@@ -95,6 +95,9 @@ void convertToAidl(const camera3_stream_configuration_t& src, std::vector<HalStr
 
 void convertFromAidl(const Stream& src, Camera3Stream* dst) {
     dst->mId = src.id;
+#ifdef CAMERA_UNIHAL_SM8550
+    dst->stream_id = src.id;
+#endif
     dst->stream_type = (int)src.streamType;
     dst->width = src.width;
     dst->height = src.height;

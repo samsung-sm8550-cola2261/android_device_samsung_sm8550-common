@@ -23,6 +23,7 @@
 #include <hardware/gralloc.h>
 #include <hardware/hardware.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <sys/cdefs.h>
 #include <sys/types.h>
@@ -773,6 +774,11 @@ typedef struct camera_stream {
      */
     const char* physical_camera_id;
 
+#ifdef CAMERA_UNIHAL_SM8550
+    // UniCameraStream Size() == 0x70; no exported accessors for this tail.
+    uint8_t reserved_sec_unihal[0x48];
+#endif
+
 } camera_stream_t;
 
 /**
@@ -1115,6 +1121,14 @@ typedef struct camera_module {
      */
     int (*set_torch_mode)(const char* camera_id, bool enabled);
 
+#ifdef CAMERA_UNIHAL_SM8550
+    // UniCameraModule accessors in unihal_android.so (LP64): strength
+    // precedes init and the 2.5 operations. Do not append these slots
+    // after notify_device_state_change as in the generic module layout.
+    void* reserved_sec_before_torch_strength[2]; // 0x128, 0x130
+    int (*set_torch_mode_strength)(const char* camera_id, bool enabled, int32_t strength); // 0x138
+#endif
+
     /**
      * init:
      *
@@ -1261,13 +1275,20 @@ typedef struct camera_module {
      * Same as set_torch_mode but with support for specifying the strength level.
      *
      */
+#ifndef CAMERA_UNIHAL_SM8550
     int (*set_torch_mode_strength)(const char* camera_id, bool enabled, int32_t strength);
+#endif
 
+#ifdef CAMERA_UNIHAL_SM8550
+    // Device version, two concurrent-streaming hooks, final unknown slot.
+    void* reserved1[4];
+#else
 #ifdef CAMERA_NEEDS_SEC_QCOM_RESERVED_FIELD
     void* reserved1[1];
 #else
     /* reserved for future use */
     void* reserved1[2];
+#endif
 #endif
 } camera_module_t;
 
