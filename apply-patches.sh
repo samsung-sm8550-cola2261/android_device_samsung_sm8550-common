@@ -1,6 +1,6 @@
 #!/bin/bash
 
-PATCHES="device/samsung/sm8550-common/patches"
+PATCHES="device/samsung/sm8550-common/patches/platform"
 
 # Find AOSP root
 TOP="$PWD"
