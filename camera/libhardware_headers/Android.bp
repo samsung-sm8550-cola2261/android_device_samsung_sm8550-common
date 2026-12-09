@@ -4,7 +4,7 @@
 //
 
 cc_defaults {
-    name: "samsung_camera3_defaults",
+    name: "samsung_camera3_defaults-sm8550",
     cppflags: select(soong_config_variable("samsungCameraVars", "needs_fps_field"), {
         true: ["-DCAMERA_NEEDS_FPS_FIELD"],
         default: [],
@@ -27,7 +27,7 @@ cc_defaults {
 }
 
 cc_library_headers {
-    name: "libhardware_headers.camera3_samsung",
+    name: "libhardware_headers.camera3_samsung-sm8550",
     export_include_dirs: ["include"],
     vendor_available: true,
 }

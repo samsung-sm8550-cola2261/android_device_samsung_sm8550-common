@@ -4,10 +4,10 @@
 //
 
 cc_library_static {
-    name: "android.hardware.camera.common-helper.samsung",
+    name: "android.hardware.camera.common-helper.samsung-sm8550",
     defaults: [
         "hidl_defaults",
-        "samsung_camera3_defaults",
+        "samsung_camera3_defaults-sm8550",
     ],
     vendor_available: true,
     srcs: [
@@ -34,7 +34,7 @@ cc_library_static {
         "libui",
     ],
     include_dirs: ["system/media/private/camera/include"],
-    header_libs: ["libhardware_headers.camera3_samsung"],
+    header_libs: ["libhardware_headers.camera3_samsung-sm8550"],
     export_include_dirs: [
         "include",
         "include_samsung",

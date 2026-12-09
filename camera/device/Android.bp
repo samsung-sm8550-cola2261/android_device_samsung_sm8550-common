@@ -5,10 +5,10 @@
 //
 
 cc_library_shared {
-    name: "camera.device-impl.samsung",
+    name: "camera.device-impl.samsung-sm8550",
     defaults: [
         "android.hardware.graphics.common-ndk_shared",
-        "samsung_camera3_defaults",
+        "samsung_camera3_defaults-sm8550",
     ],
     vendor: true,
     srcs: [
@@ -30,11 +30,11 @@ cc_library_shared {
         "libutils",
     ],
     static_libs: [
-        "android.hardware.camera.common-helper.samsung",
+        "android.hardware.camera.common-helper.samsung-sm8550",
         "libaidlcommonsupport",
     ],
     header_libs: [
-        "libhardware_headers.camera3_samsung",
+        "libhardware_headers.camera3_samsung-sm8550",
     ],
     export_include_dirs: ["."],
 }

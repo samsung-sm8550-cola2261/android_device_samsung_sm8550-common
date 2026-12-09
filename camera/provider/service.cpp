@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-#define LOG_TAG "android.hardware.camera.provider-service.samsung"
+#define LOG_TAG "android.hardware.camera.provider-service.samsung-sm8550"
 
 #include "CameraProvider.h"
 
