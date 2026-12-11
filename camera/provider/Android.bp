@@ -6,7 +6,7 @@
 cc_defaults {
     name: "camera_service_aidl_defaults.samsung-sm8550",
     defaults: ["samsung_camera3_defaults-sm8550"],
-    vintf_fragments: ["android.hardware.camera.provider-service.samsung-sm8550.xml"],
+    vintf_fragments: ["vendor.samsung.hardware.camera.provider-service.xml"],
     vendor: true,
     relative_install_path: "hw",
     cppflags: select(soong_config_variable("samsungCameraVars", "extra_ids"), {
@@ -42,13 +42,15 @@ cc_defaults {
 
 cc_binary {
     name: "android.hardware.camera.provider-service_32.samsung-sm8550",
+    stem: "vendor.samsung.hardware.camera.provider-service_32",
     defaults: ["camera_service_aidl_defaults.samsung-sm8550"],
     compile_multilib: "32",
-    init_rc: ["android.hardware.camera.provider-service_32.samsung-sm8550.rc"],
+    init_rc: ["vendor.samsung.hardware.camera.provider-service_32.rc"],
 }
 
 cc_binary {
     name: "android.hardware.camera.provider-service.samsung-sm8550",
+    stem: "vendor.samsung.hardware.camera.provider-service_64",
     defaults: ["camera_service_aidl_defaults.samsung-sm8550"],
-    init_rc: ["android.hardware.camera.provider-service.samsung-sm8550.rc"],
+    init_rc: ["vendor.samsung.hardware.camera.provider-service_64.rc"],
 }

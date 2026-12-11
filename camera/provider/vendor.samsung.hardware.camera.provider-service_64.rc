@@ -1,4 +1,4 @@
-service vendor.camera.provider /vendor/bin/hw/android.hardware.camera.provider-service.samsung-sm8550
+service vendor.camera.provider /vendor/bin/hw/vendor.samsung.hardware.camera.provider-service_64
     interface aidl android.hardware.camera.provider.ICameraProvider/internal/0
     class hal
     user cameraserver
