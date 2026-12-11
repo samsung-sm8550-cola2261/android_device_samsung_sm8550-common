@@ -94,6 +94,16 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.bluetooth_le.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth_le.xml
 
 # Camera
+PRODUCT_PACKAGES += \
+    android.hardware.camera.provider-service.samsung-sm8550
+
+$(call soong_config_set_bool,samsungCameraVars,unihal_sm8550,true)
+$(call soong_config_set_bool,samsungCameraVars,needs_hal_buffer_management,true)
+$(call soong_config_set_bool,samsungCameraVars,set_parameter,true)
+$(call soong_config_set_bool,samsungCameraVars,unihal_scaler_fix,true)
+$(call soong_config_set_bool,samsungCameraVars,samsung_metadata,true)
+$(call soong_config_set_bool,samsungCameraVars,qcom_compat,true)
+
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.camera.concurrent.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.concurrent.xml \
     frameworks/native/data/etc/android.hardware.camera.flash-autofocus.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.camera.flash-autofocus.xml \
