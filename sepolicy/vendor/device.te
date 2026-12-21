@@ -11,6 +11,9 @@ type k250a_device, dev_type;
 # Radio Device
 type drb_device, dev_type;
 
+# Sensors
+type range_sensor_device, dev_type;
+
 # Thermal
 type thermal_link_device, dev_type;
 

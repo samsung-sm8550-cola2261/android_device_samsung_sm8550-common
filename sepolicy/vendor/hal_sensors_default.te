@@ -6,6 +6,9 @@ allow hal_sensors_default app_efs_file:file create_file_perms;
 allow hal_sensors_default efs_file:dir rw_dir_perms;
 allow hal_sensors_default efs_file:file create_file_perms;
 
+# Allow sensor HAL to access range sensor device
+allow hal_sensors_default range_sensor_device:chr_file rw_file_perms;
+
 # Allow sensor HAL to access iio device
 allow hal_sensors_default iio_device:chr_file r_file_perms;
 

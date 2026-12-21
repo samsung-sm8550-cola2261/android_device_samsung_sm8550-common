@@ -55,6 +55,9 @@
 # Secure Element device
 /dev/p61                                     u:object_r:secure_element_device:s0
 
+# Sensors
+/dev/range_sensor                            u:object_r:range_sensor_device:s0
+
 # Serial device
 /dev/ttyGS[0-9]*                             u:object_r:serial_device:s0
 /dev/ttyHS[0-9]*                             u:object_r:serial_device:s0

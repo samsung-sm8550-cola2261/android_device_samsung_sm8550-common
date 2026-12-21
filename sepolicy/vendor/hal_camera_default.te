@@ -37,3 +37,5 @@ binder_call(hal_camera_default, system_app)
 allow hal_camera_default vendor_sysfs_display:dir search;
 allow hal_camera_default vendor_sysfs_display:file { read write open getattr };
 
+# Allow camera HAL to access range sensor device
+allow hal_camera_default range_sensor_device:chr_file rw_file_perms;
