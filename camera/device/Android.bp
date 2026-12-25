@@ -15,7 +15,14 @@ cc_library_shared {
         "CameraDevice.cpp",
         "CameraDeviceSession.cpp",
         "convert.cpp",
-    ],
+    ] + select(soong_config_variable("samsungCameraVars", "needs_hal_buffer_management"), {
+        true: ["CameraDeviceSessionBufferManagement.cpp"],
+        default: [],
+    }),
+    cppflags: select(soong_config_variable("samsungCameraVars", "needs_hal_buffer_management"), {
+        true: ["-DCAMERA_HAL_BUFFER_MANAGEMENT"],
+        default: [],
+    }),
     shared_libs: [
         "android.hardware.camera.common-V1-ndk",
         "android.hardware.camera.device-V1-ndk",

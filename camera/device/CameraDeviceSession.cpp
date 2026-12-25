@@ -16,6 +16,8 @@
 #include <cutils/properties.h>
 #include <cutils/trace.h>
 
+#include <memory>
+
 #ifdef CAMERA_UNIHAL_SM8550
 #include <cstddef>
 // Verify the recovered Samsung UniHAL LP64 ABI.
@@ -35,6 +37,16 @@ static_assert(sizeof(camera3_stream_configuration_t) == 0x28);
 // Stream buffer
 static_assert(sizeof(camera3_stream_buffer_t) == 0x28);
 static_assert(offsetof(camera3_stream_buffer_t, priv) == 0x20);
+// Buffer-management ABI, checked against UniHAL PImpl::Size/accessors.
+static_assert(sizeof(camera3_callback_ops_t) == 0x20);
+static_assert(offsetof(camera3_callback_ops_t, request_stream_buffers) == 0x10);
+static_assert(offsetof(camera3_callback_ops_t, return_stream_buffers) == 0x18);
+static_assert(sizeof(camera3_buffer_request_t) == 0x10);
+static_assert(offsetof(camera3_buffer_request_t, num_buffers_requested) == 0x8);
+static_assert(sizeof(camera3_stream_buffer_ret_t) == 0x18);
+static_assert(offsetof(camera3_stream_buffer_ret_t, status) == 0x8);
+static_assert(offsetof(camera3_stream_buffer_ret_t, num_output_buffers) == 0xc);
+static_assert(offsetof(camera3_stream_buffer_ret_t, output_buffers) == 0x10);
 // Capture request
 static_assert(sizeof(camera3_capture_request_t) == 0x78);
 static_assert(offsetof(camera3_capture_request_t, input_width) == 0x40);
@@ -75,17 +87,50 @@ static constexpr int METADATA_SHRINK_REL_THRESHOLD = 2;
 HandleImporter CameraDeviceSession::sHandleImporter;
 buffer_handle_t CameraDeviceSession::sEmptyBuffer = nullptr;
 
+#ifdef CAMERA_HAL_BUFFER_MANAGEMENT
+// AIDL v1 advertises session-wide HAL buffer management through static metadata.
+static bool usesHalBufferManager(const camera3_device_t* device,
+                                const camera_metadata_t* info) {
+    camera_metadata_ro_entry_t entry{};
+    if (info == nullptr ||
+        find_camera_metadata_ro_entry(info, ANDROID_INFO_SUPPORTED_BUFFER_MANAGEMENT_VERSION,
+                                      &entry) != 0 || entry.count != 1 ||
+        entry.data.u8[0] != ANDROID_INFO_SUPPORTED_BUFFER_MANAGEMENT_VERSION_HIDL_DEVICE_3_5) {
+        return false;
+    }
+#ifdef CAMERA_UNIHAL_SM8550
+    // UniHAL exposes the callbacks regardless of its reported camera3 version.
+    (void)device;
+    return true;
+#else
+    return device->common.version >= CAMERA_DEVICE_API_VERSION_3_6;
+#endif
+}
+#endif
+
 CameraDeviceSession::CameraDeviceSession(camera3_device_t* device,
                                          const camera_metadata_t* deviceInfo,
                                          const std::shared_ptr<ICameraDeviceCallback>& callback)
     : camera3_callback_ops({&sProcessCaptureResult, &sNotify, nullptr, nullptr}),
       mDevice(device),
       mDeviceVersion(device->common.version),
+#ifdef CAMERA_HAL_BUFFER_MANAGEMENT
+      mUseHalBufferManager(usesHalBufferManager(device, deviceInfo)),
+#else
+      mUseHalBufferManager(false),
+#endif
       mFreeBufEarly(shouldFreeBufEarly()),
       mIsAELockAvailable(false),
       mDerivePostRawSensKey(false),
       mNumPartialResults(1),
+      mCallback(callback),
       mResultBatcher(callback) {
+#ifdef CAMERA_HAL_BUFFER_MANAGEMENT
+    if (mUseHalBufferManager) {
+        request_stream_buffers = &sRequestStreamBuffers;
+        return_stream_buffers = &sReturnStreamBuffers;
+    }
+#endif
     mDeviceInfo = deviceInfo;
     camera_metadata_entry partialResultsCount =
             mDeviceInfo.find(ANDROID_REQUEST_PARTIAL_RESULT_COUNT);
@@ -314,37 +359,82 @@ void CameraDeviceSession::overrideResultForPrecaptureCancelLocked(
 
 Status CameraDeviceSession::importBuffer(int32_t streamId, uint64_t bufId, buffer_handle_t buf,
                                          /*out*/ buffer_handle_t** outBufPtr, bool allowEmptyBuf) {
-    if (buf == nullptr && bufId == BUFFER_ID_NO_BUFFER) {
-        if (allowEmptyBuf) {
+    // AIDL uses empty handles for placeholders and cached buffers.
+    const bool emptyHandle = buf == nullptr || (buf->numFds == 0 && buf->numInts == 0);
+    Mutex::Autolock _l(mInflightLock);
+    auto streamIt = mCirculatingBuffers.find(streamId);
+    if (streamIt == mCirculatingBuffers.end()) {
+        ALOGE("%s: unknown stream %d", __FUNCTION__, streamId);
+        return Status::ILLEGAL_ARGUMENT;
+    }
+    if (bufId == BUFFER_ID_NO_BUFFER) {
+        if (emptyHandle && allowEmptyBuf) {
             *outBufPtr = &sEmptyBuffer;
             return Status::OK;
-        } else {
-            ALOGE("%s: bufferId %" PRIu64 " has null buffer handle!", __FUNCTION__, bufId);
-            return Status::ILLEGAL_ARGUMENT;
         }
+        ALOGE("%s: invalid buffer placeholder for stream %d", __FUNCTION__, streamId);
+        return Status::ILLEGAL_ARGUMENT;
     }
 
-    Mutex::Autolock _l(mInflightLock);
-    CirculatingBuffers& cbs = mCirculatingBuffers[streamId];
+    CirculatingBuffers& cbs = streamIt->second;
     if (cbs.count(bufId) == 0) {
-        // Register a newly seen buffer
-        buffer_handle_t importedBuf = buf;
-        sHandleImporter.importBuffer(importedBuf);
-        if (importedBuf == nullptr) {
-            ALOGE("%s: output buffer for stream %d is invalid!", __FUNCTION__, streamId);
-            return Status::INTERNAL_ERROR;
-        } else {
-            cbs[bufId] = importedBuf;
+        if (emptyHandle) {
+            ALOGE("%s: cache miss for stream %d bufferId=%" PRIu64 " with empty handle",
+                  __FUNCTION__, streamId, bufId);
+            return Status::ILLEGAL_ARGUMENT;
         }
+        // Register a newly seen buffer. A failed import may leave the original
+        // handle unchanged, so also check the return value.
+        buffer_handle_t importedBuf = buf;
+        if (!sHandleImporter.importBuffer(importedBuf) || importedBuf == nullptr) {
+            ALOGE("%s: gralloc import failed for stream %d, buffer %" PRIu64,
+                  __FUNCTION__, streamId, bufId);
+            return Status::INTERNAL_ERROR;
+        }
+        cbs[bufId] = importedBuf;
     }
     *outBufPtr = &cbs[bufId];
     return Status::OK;
 }
 
+namespace {
+
+using NativeHandle = ::aidl::android::hardware::common::NativeHandle;
+using BorrowedHandle = std::unique_ptr<native_handle_t, decltype(&native_handle_delete)>;
+
+bool isEmptyHandle(const NativeHandle& handle) {
+    return handle.fds.empty() && handle.ints.empty();
+}
+
+// makeFromAidl borrows the descriptors; delete only the temporary handle.
+BorrowedHandle borrowHandle(const NativeHandle& handle) {
+    return BorrowedHandle(isEmptyHandle(handle) ? nullptr : ::android::makeFromAidl(handle),
+                          native_handle_delete);
+}
+
+}  // namespace
+
+Status CameraDeviceSession::importAidlBuffer(const StreamBuffer& buffer,
+                                             buffer_handle_t** outBufPtr, bool allowEmptyBuf) {
+    auto handle = borrowHandle(buffer.buffer);
+    if (!handle && !isEmptyHandle(buffer.buffer)) {
+        ALOGE("%s: failed to allocate native handle", __FUNCTION__);
+        return Status::INTERNAL_ERROR;
+    }
+    return importBuffer(buffer.streamId, buffer.bufferId, handle.get(), outBufPtr, allowEmptyBuf);
+}
+
+bool CameraDeviceSession::importAcquireFence(const StreamBuffer& buffer, int& fence) {
+    auto handle = borrowHandle(buffer.acquireFence);
+    // HandleImporter duplicates the acquire fence for the HAL.
+    return (handle || isEmptyHandle(buffer.acquireFence)) &&
+           sHandleImporter.importFence(handle.get(), fence);
+}
+
 Status CameraDeviceSession::importRequest(const CaptureRequest& request,
                                           std::vector<buffer_handle_t*>& allBufPtrs,
                                           std::vector<int>& allFences) {
-    return importRequestImpl(request, allBufPtrs, allFences, /*allowEmptyBuf*/ true);
+    return importRequestImpl(request, allBufPtrs, allFences, mUseHalBufferManager);
 }
 
 Status CameraDeviceSession::importRequestImpl(const CaptureRequest& request,
@@ -353,55 +443,29 @@ Status CameraDeviceSession::importRequestImpl(const CaptureRequest& request,
     bool hasInputBuf = (request.inputBuffer.streamId != -1 && request.inputBuffer.bufferId != 0);
     size_t numOutputBufs = request.outputBuffers.size();
     size_t numBufs = numOutputBufs + (hasInputBuf ? 1 : 0);
-    // Validate all I/O buffers
-    std::vector<buffer_handle_t> allBufs;
-    std::vector<uint64_t> allBufIds;
-    allBufs.resize(numBufs);
-    allBufIds.resize(numBufs);
+    // Import all buffers before acquiring any fences.
     allBufPtrs.resize(numBufs);
-    allFences.resize(numBufs);
-    std::vector<int32_t> streamIds(numBufs);
-
-    for (size_t i = 0; i < numOutputBufs; i++) {
-        allBufs[i] = ::android::makeFromAidl(request.outputBuffers[i].buffer);
-        allBufIds[i] = request.outputBuffers[i].bufferId;
-        allBufPtrs[i] = &allBufs[i];
-        streamIds[i] = request.outputBuffers[i].streamId;
-    }
-    if (hasInputBuf) {
-        allBufs[numOutputBufs] = ::android::makeFromAidl(request.inputBuffer.buffer);
-        allBufIds[numOutputBufs] = request.inputBuffer.bufferId;
-        allBufPtrs[numOutputBufs] = &allBufs[numOutputBufs];
-        streamIds[numOutputBufs] = request.inputBuffer.streamId;
-    }
-
+    allFences.resize(numBufs, -1);
     for (size_t i = 0; i < numBufs; i++) {
-        Status st = importBuffer(streamIds[i], allBufIds[i], allBufs[i], &allBufPtrs[i],
-                                 // Disallow empty buf for input stream, otherwise follow
-                                 // the allowEmptyBuf argument.
-                                 (hasInputBuf && i == numOutputBufs) ? false : allowEmptyBuf);
+        const bool isInput = hasInputBuf && i == numOutputBufs;
+        const auto& buffer = isInput ? request.inputBuffer : request.outputBuffers[i];
+        Status st = importAidlBuffer(buffer, &allBufPtrs[i], !isInput && allowEmptyBuf);
         if (st != Status::OK) {
-            // Detailed error logs printed in importBuffer
             return st;
         }
     }
 
-    // All buffers are imported. Now validate output buffer acquire fences
-    for (size_t i = 0; i < numOutputBufs; i++) {
-        if (!sHandleImporter.importFence(
-                    ::android::makeFromAidl(request.outputBuffers[i].acquireFence), allFences[i])) {
-            ALOGE("%s: output buffer %zu acquire fence is invalid", __FUNCTION__, i);
+    for (size_t i = 0; i < numBufs; i++) {
+        const bool isInput = hasInputBuf && i == numOutputBufs;
+        const auto& buffer = isInput ? request.inputBuffer : request.outputBuffers[i];
+        if (buffer.bufferId == BUFFER_ID_NO_BUFFER && !isEmptyHandle(buffer.acquireFence)) {
+            ALOGE("%s: fence on buffer placeholder for stream %d", __FUNCTION__, buffer.streamId);
             cleanupInflightFences(allFences, i);
-            return Status::INTERNAL_ERROR;
+            return Status::ILLEGAL_ARGUMENT;
         }
-    }
-
-    // Validate input buffer acquire fences
-    if (hasInputBuf) {
-        if (!sHandleImporter.importFence(::android::makeFromAidl(request.inputBuffer.acquireFence),
-                                         allFences[numOutputBufs])) {
-            ALOGE("%s: input buffer acquire fence is invalid", __FUNCTION__);
-            cleanupInflightFences(allFences, numOutputBufs);
+        if (!importAcquireFence(buffer, allFences[i])) {
+            ALOGE("%s: stream %d acquire fence is invalid", __FUNCTION__, buffer.streamId);
+            cleanupInflightFences(allFences, i);
             return Status::INTERNAL_ERROR;
         }
     }
@@ -519,45 +583,20 @@ void CameraDeviceSession::ResultBatcher::sendBatchShutterCbsLocked(
 
 void CameraDeviceSession::ResultBatcher::freeReleaseFences(std::vector<CaptureResult>& results) {
     for (auto& result : results) {
-        if (::android::makeFromAidl(result.inputBuffer.releaseFence) != nullptr) {
-            native_handle_t* handle = const_cast<native_handle_t*>(
-                    ::android::makeFromAidl(result.inputBuffer.releaseFence));
-            native_handle_close(handle);
-            native_handle_delete(handle);
-        }
+        result.inputBuffer.releaseFence = {};
         for (auto& buf : result.outputBuffers) {
-            if (::android::makeFromAidl(buf.releaseFence) != nullptr) {
-                native_handle_t* handle =
-                        const_cast<native_handle_t*>(::android::makeFromAidl(buf.releaseFence));
-                native_handle_close(handle);
-                native_handle_delete(handle);
-            }
+            buf.releaseFence = {};
         }
     }
-    return;
 }
 
 void CameraDeviceSession::ResultBatcher::moveStreamBuffer(StreamBuffer&& src, StreamBuffer& dst) {
-    // Only dealing with releaseFence here. Assume buffer/acquireFence are null
-    const native_handle_t* handle = ::android::makeFromAidl(src.releaseFence);
-    src.releaseFence = makeToAidlIfNotNull(nullptr);
     dst = std::move(src);
-    dst.releaseFence = makeToAidlIfNotNull(handle);
-    if (handle != ::android::makeFromAidl(dst.releaseFence)) {
-        ALOGE("%s: native handle cloned!", __FUNCTION__);
-    }
 }
 
 void CameraDeviceSession::ResultBatcher::pushStreamBuffer(StreamBuffer&& src,
                                                           std::vector<StreamBuffer>& dst) {
-    // Only dealing with releaseFence here. Assume buffer/acquireFence are null
-    const native_handle_t* handle = ::android::makeFromAidl(src.releaseFence);
-    src.releaseFence = makeToAidlIfNotNull(nullptr);
     dst.push_back(std::move(src));
-    dst.back().releaseFence = makeToAidlIfNotNull(handle);
-    if (handle != ::android::makeFromAidl(dst.back().releaseFence)) {
-        ALOGE("%s: native handle cloned!", __FUNCTION__);
-    }
 }
 
 void CameraDeviceSession::ResultBatcher::sendBatchBuffersLocked(
@@ -882,6 +921,12 @@ ndk::ScopedAStatus CameraDeviceSession::configureStreams(
         std::vector<HalStream>* _aidl_return) {
     Status status = initStatus();
 
+    struct ConfiguringGuard {
+        std::atomic<bool>& flag;
+        explicit ConfiguringGuard(std::atomic<bool>& f) : flag(f) { flag.store(true); }
+        ~ConfiguringGuard() { flag.store(false); }
+    } configuring(mConfiguring);
+
     // hold the inflight lock for entire configureStreams scope since there must not be any
     // inflight request/results during stream configuration.
     Mutex::Autolock _l(mInflightLock);
@@ -907,6 +952,14 @@ ndk::ScopedAStatus CameraDeviceSession::configureStreams(
 
     if (status != Status::OK) {
         return fromStatus(status);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mBufferIdMapLock);
+        if (!mBufferIdMaps.empty()) {
+            ALOGE("%s: HAL still owns requested stream buffers", __FUNCTION__);
+            return fromStatus(Status::INTERNAL_ERROR);
+        }
     }
 
     const camera_metadata_t* paramBuffer = nullptr;
@@ -1406,6 +1459,10 @@ ndk::ScopedAStatus CameraDeviceSession::close() {
             }
             buffers.clear();
         }
+        {
+            std::lock_guard<std::mutex> lock(mBufferIdMapLock);
+            mBufferIdMaps.clear();
+        }
         mCirculatingBuffers.clear();
 
         mClosed = true;
@@ -1414,6 +1471,7 @@ ndk::ScopedAStatus CameraDeviceSession::close() {
 }
 
 uint64_t CameraDeviceSession::popBufferId(const buffer_handle_t& buf, int streamId) {
+    if (buf == nullptr) return BUFFER_ID_NO_BUFFER;
     std::lock_guard<std::mutex> lock(mBufferIdMapLock);
 
     auto streamIt = mBufferIdMaps.find(streamId);
@@ -1434,7 +1492,13 @@ uint64_t CameraDeviceSession::popBufferId(const buffer_handle_t& buf, int stream
 }
 
 uint64_t CameraDeviceSession::getCapResultBufferId(const buffer_handle_t& buf, int streamId) {
-    return popBufferId(buf, streamId);
+    // Framework-managed buffers are identified by frame number and stream.
+    if (!mUseHalBufferManager) return BUFFER_ID_NO_BUFFER;
+    uint64_t id = popBufferId(buf, streamId);
+    if (id == BUFFER_ID_NO_BUFFER) {
+        ALOGE("%s: untracked HAL-managed output buffer, stream %d", __FUNCTION__, streamId);
+    }
+    return id;
 }
 
 status_t CameraDeviceSession::constructCaptureResult(CaptureResult& result,
@@ -1533,9 +1597,7 @@ status_t CameraDeviceSession::constructCaptureResult(CaptureResult& result,
         result.inputBuffer.status = (BufferStatus)hal_result->input_buffer->status;
         // skip acquire fence since it's no use to camera service
         if (hal_result->input_buffer->release_fence != -1) {
-            native_handle_t* handle = native_handle_create(/*numFds*/ 1, /*numInts*/ 0);
-            handle->data[0] = hal_result->input_buffer->release_fence;
-            result.inputBuffer.releaseFence = makeToAidlIfNotNull(handle);
+            result.inputBuffer.releaseFence.fds.emplace_back(hal_result->input_buffer->release_fence);
         } else {
             result.inputBuffer.releaseFence = makeToAidlIfNotNull(nullptr);
         }
@@ -1548,7 +1610,8 @@ status_t CameraDeviceSession::constructCaptureResult(CaptureResult& result,
         result.outputBuffers[i].streamId =
                 static_cast<Camera3Stream*>(hal_result->output_buffers[i].stream)->mId;
         result.outputBuffers[i].buffer = makeToAidlIfNotNull(nullptr);
-        if (hal_result->output_buffers[i].buffer != nullptr) {
+        if (hal_result->output_buffers[i].buffer != nullptr &&
+            *hal_result->output_buffers[i].buffer != nullptr) {
             result.outputBuffers[i].bufferId = getCapResultBufferId(
                     *(hal_result->output_buffers[i].buffer), result.outputBuffers[i].streamId);
         } else {
@@ -1558,9 +1621,8 @@ status_t CameraDeviceSession::constructCaptureResult(CaptureResult& result,
         result.outputBuffers[i].status = (BufferStatus)hal_result->output_buffers[i].status;
         // skip acquire fence since it's of no use to camera service
         if (hal_result->output_buffers[i].release_fence != -1) {
-            native_handle_t* handle = native_handle_create(/*numFds*/ 1, /*numInts*/ 0);
-            handle->data[0] = hal_result->output_buffers[i].release_fence;
-            result.outputBuffers[i].releaseFence = makeToAidlIfNotNull(handle);
+            result.outputBuffers[i].releaseFence.fds.emplace_back(
+                    hal_result->output_buffers[i].release_fence);
         } else {
             result.outputBuffers[i].releaseFence = makeToAidlIfNotNull(nullptr);
         }

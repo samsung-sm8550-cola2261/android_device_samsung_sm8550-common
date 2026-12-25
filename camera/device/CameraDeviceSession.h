@@ -20,8 +20,10 @@
 #include <hardware/camera3.h>
 #include <utils/Mutex.h>
 
+#include <atomic>
 #include <deque>
 #include <map>
+#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -147,6 +149,7 @@ class CameraDeviceSession : public BnCameraDeviceSession, protected camera3_call
 
     camera3_device_t* mDevice;
     const uint32_t mDeviceVersion;
+    const bool mUseHalBufferManager;
     const bool mFreeBufEarly;
     bool mIsAELockAvailable;
     bool mDerivePostRawSensKey;
@@ -203,6 +206,8 @@ class CameraDeviceSession : public BnCameraDeviceSession, protected camera3_call
 
     struct BufferComparator {
         bool operator()(const buffer_handle_t& buf1, const buffer_handle_t& buf2) const {
+            if (buf1 == buf2) return true;
+            if (buf1 == nullptr || buf2 == nullptr) return false;
             if (buf1->numFds == buf2->numFds) {
                 for (int i = 0; i < buf1->numFds; i++) {
                     if (buf1->data[i] != buf2->data[i]) {
@@ -215,12 +220,13 @@ class CameraDeviceSession : public BnCameraDeviceSession, protected camera3_call
         }
     };
 
-    std::mutex mBufferIdMapLock;  // protecting mBufferIdMaps and mNextBufferId
+    const std::shared_ptr<ICameraDeviceCallback> mCallback;
+    std::atomic<bool> mConfiguring{false};
+    std::mutex mBufferRequestLock;  // serialize synchronous buffer requests
+    std::mutex mBufferIdMapLock;  // protects outstanding HAL-requested buffer IDs
     typedef std::unordered_map<const buffer_handle_t, uint64_t, BufferHasher, BufferComparator>
             BufferIdMap;
-    // stream ID -> per stream buffer ID map for buffers coming from requestStreamBuffers API
-    // Entries are created during requestStreamBuffers when a stream first request a buffer, and
-    // deleted in returnStreamBuffers/processCaptureResult* when all buffers are returned
+    // Outstanding HAL-requested buffer IDs, keyed by stream and imported handle.
     std::unordered_map<int, BufferIdMap> mBufferIdMaps;
 
     ::android::hardware::camera::common::helper::CameraMetadata mDeviceInfo;
@@ -356,6 +362,9 @@ class CameraDeviceSession : public BnCameraDeviceSession, protected camera3_call
                              // Optional argument for ICameraDeviceSession@3.5 impl
                              bool allowEmptyBuf = false);
 
+    Status importAidlBuffer(const StreamBuffer& buffer, buffer_handle_t** outBufPtr,
+                            bool allowEmptyBuf);
+    static bool importAcquireFence(const StreamBuffer& buffer, int& fence);
     Status importBuffer(int32_t streamId, uint64_t bufId, buffer_handle_t buf,
                         /*out*/ buffer_handle_t** outBufPtr, bool allowEmptyBuf);
 
@@ -379,6 +388,18 @@ class CameraDeviceSession : public BnCameraDeviceSession, protected camera3_call
      */
     static callbacks_process_capture_result_t sProcessCaptureResult;
     static callbacks_notify_t sNotify;
+
+    // Optional HAL buffer-management bridge.
+    static camera3_buffer_request_status_t sRequestStreamBuffers(
+            const camera3_callback_ops* cb, uint32_t numRequests,
+            const camera3_buffer_request_t* halRequests, uint32_t* numReturnedStreams,
+            camera3_stream_buffer_ret_t* halReturns);
+    static void sReturnStreamBuffers(const camera3_callback_ops* cb, uint32_t numBuffers,
+                                     const camera3_stream_buffer_t* const* buffers);
+    camera3_buffer_request_status_t requestStreamBuffers(
+            uint32_t numRequests, const camera3_buffer_request_t* halRequests,
+            uint32_t* numReturnedStreams, camera3_stream_buffer_ret_t* halReturns);
+    void returnStreamBuffers(uint32_t numBuffers, const camera3_stream_buffer_t* const* buffers);
 };
 
 }  // namespace implementation
