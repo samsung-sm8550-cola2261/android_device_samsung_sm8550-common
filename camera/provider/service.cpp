@@ -38,6 +38,11 @@ int main() {
     ABinderProcess_startThreadPool();
 
     std::shared_ptr<CameraProvider> defaultProvider = ndk::SharedRefBase::make<CameraProvider>();
+    if (defaultProvider->isInitFailed()) {
+        ALOGE("Failed to initialize camera provider");
+        return EXIT_FAILURE;
+    }
+
     const std::string serviceName = std::string(CameraProvider::descriptor) + "/internal/0";
 
     binder_exception_t ret =
