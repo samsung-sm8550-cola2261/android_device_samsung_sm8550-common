@@ -5,6 +5,7 @@
 #include "SamsungParameters.h"
 #include "SamsungUtils.h"
 
+#include <cutils/properties.h>
 #include <log/log.h>
 
 #include <cstdint>
@@ -41,7 +42,12 @@ void SamsungParameters::apply(const camera3_device_t* device) const {
         return;
     }
 
+    char overrideParameters[PROPERTY_VALUE_MAX] = {};
     const char* parameters = mParameters.c_str();
+    if (property_get("debug.vendor.camera.set_parameter", overrideParameters, nullptr) > 0) {
+        parameters = overrideParameters;
+    }
+
     ALOGI("%s: Applying parameters: %s", __FUNCTION__, parameters);
     const int ret = device->ops->set_parameter(device, parameters);
     if (ret != 0) {
