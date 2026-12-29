@@ -1002,6 +1002,10 @@ ndk::ScopedAStatus CameraDeviceSession::configureStreams(
         return fromStatus(Status::INTERNAL_ERROR);
     }
 
+#ifdef CAMERA_QCOM_COMPAT
+    adjustQcomMcxStreams(streams, stream_list.operation_mode, mPhysicalCameraIds.size() > 1);
+#endif
+
 #ifdef CAMERA_SET_PARAMETER
     configureSamsungParameters(mDevice, in_requestedConfiguration, paramBuffer,
                                mPhysicalCameraIds.size() > 1);
@@ -1026,6 +1030,9 @@ ndk::ScopedAStatus CameraDeviceSession::configureStreams(
     } else {
         convertToAidl(stream_list, _aidl_return);
         mFirstRequest = true;
+#ifdef CAMERA_QCOM_COMPAT
+        mConfiguredRequestCount.store(0, std::memory_order_relaxed);
+#endif
     }
 
     return fromStatus(status);
@@ -1337,7 +1344,14 @@ Status CameraDeviceSession::processOneCaptureRequest(const CaptureRequest& reque
     }
 
     std::vector<camera3_stream_buffer_t> outHalBufs;
-    outHalBufs.resize(numOutputBufs);
+    outHalBufs.reserve(numOutputBufs);
+#ifdef CAMERA_QCOM_COMPAT
+    std::vector<int> droppedRawStreams;
+    const bool dropWarmupRaw = shouldWarmupDropQcomMcxRaw(
+            mPhysicalCameraIds.size() > 1,
+            mConfiguredRequestCount.load(std::memory_order_relaxed),
+            request.outputBuffers, mStreamMap);
+#endif
     bool aeCancelTriggerNeeded = false;
     ::android::hardware::camera::common::helper::CameraMetadata settingsOverride;
     {
@@ -1359,16 +1373,23 @@ Status CameraDeviceSession::processOneCaptureRequest(const CaptureRequest& reque
             halRequest.input_buffer = nullptr;
         }
 
-        halRequest.num_output_buffers = numOutputBufs;
         for (size_t i = 0; i < numOutputBufs; i++) {
             auto streamId = request.outputBuffers[i].streamId;
+#ifdef CAMERA_QCOM_COMPAT
+            if (dropWarmupRaw && isRawFormat(mStreamMap[streamId].format) &&
+                request.outputBuffers[i].bufferId == 0 && allFences[i] == -1) {
+                droppedRawStreams.push_back(streamId);
+                continue;
+            }
+#endif
             auto key = std::make_pair(streamId, request.frameNumber);
             auto& bufCache = mInflightBuffers[key] = camera3_stream_buffer_t{};
             convertFromAidl(allBufPtrs[i], request.outputBuffers[i].status, &mStreamMap[streamId],
                             allFences[i], &bufCache);
             bufCache.stream->physical_camera_id = mPhysicalCameraIdMap[streamId].c_str();
-            outHalBufs[i] = bufCache;
+            outHalBufs.push_back(bufCache);
         }
+        halRequest.num_output_buffers = static_cast<uint32_t>(outHalBufs.size());
         halRequest.output_buffers = outHalBufs.data();
 
         AETriggerCancelOverride triggerOverride;
@@ -1458,6 +1479,16 @@ Status CameraDeviceSession::processOneCaptureRequest(const CaptureRequest& reque
             return Status::INTERNAL_ERROR;
         }
     }
+
+#ifdef CAMERA_QCOM_COMPAT
+    for (int streamId : droppedRawStreams) {
+        NotifyMsg msg = makeDroppedRawNotifyMsg(request.frameNumber, streamId);
+        mResultBatcher.notify(msg);
+        CaptureResult dropResult = makeDroppedRawCaptureResult(request.frameNumber, streamId);
+        mResultBatcher.processCaptureResult(dropResult);
+    }
+    mConfiguredRequestCount.fetch_add(1, std::memory_order_relaxed);
+#endif
 
     mFirstRequest = false;
     return Status::OK;

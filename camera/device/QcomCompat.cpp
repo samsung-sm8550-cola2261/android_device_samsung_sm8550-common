@@ -2,6 +2,10 @@
 
 #include "QcomCompat.h"
 
+#include <aidl/android/hardware/camera/device/ErrorMsg.h>
+#include <aidl/android/hardware/graphics/common/BufferUsage.h>
+#include <system/graphics.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <vector>
@@ -154,6 +158,109 @@ void stripActivePhysicalId(const camera_metadata_t* rawResult,
         *resultOverriden = true;
     }
     overridenResult->erase(ANDROID_LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
+}
+
+namespace {
+
+using ::aidl::android::hardware::camera::device::BufferStatus;
+using ::aidl::android::hardware::camera::device::CaptureResult;
+using ::aidl::android::hardware::camera::device::ErrorCode;
+using ::aidl::android::hardware::camera::device::ErrorMsg;
+using ::aidl::android::hardware::camera::device::NotifyMsg;
+using ::aidl::android::hardware::camera::device::StreamBuffer;
+using ::aidl::android::hardware::graphics::common::BufferUsage;
+
+// Measured warmup window for MultiCameraSATNoGPU before attaching RAW buffers.
+constexpr uint32_t kMcxWarmupFrames = 2;
+// Leave <= 1080p YUV analysis streams untouched; mark larger snapshot YUV outputs GPU_TEXTURE.
+constexpr uint32_t kMaxPreviewWidth = 1920;
+constexpr uint32_t kMaxPreviewHeight = 1080;
+
+}  // namespace
+
+bool isRawFormat(int format) {
+    return format == HAL_PIXEL_FORMAT_RAW16 || format == HAL_PIXEL_FORMAT_RAW10 ||
+           format == HAL_PIXEL_FORMAT_RAW12 || format == HAL_PIXEL_FORMAT_RAW_OPAQUE;
+}
+
+void adjustQcomMcxStreams(std::vector<camera3_stream_t*>& streams, uint32_t operationMode,
+                          bool isLogicalMultiCamera) {
+    if (!isLogicalMultiCamera || operationMode != CAMERA3_STREAM_CONFIGURATION_NORMAL_MODE) {
+        return;
+    }
+
+    bool hasRawOutput = false;
+    for (const auto* s : streams) {
+        if (s->stream_type == CAMERA3_STREAM_OUTPUT && isRawFormat(s->format)) {
+            hasRawOutput = true;
+            break;
+        }
+    }
+    if (!hasRawOutput) {
+        return;
+    }
+
+    // CHI UsecaseSelector::IsYUVSnapshotStream classifies non-video/non-preview/non-depth
+    // YCbCr_420_888 outputs as snapshot streams and attaches MFNR, which deadlocks
+    // MultiCameraSATNoGPU when RAW is co-configured; mark >1080p YUV outputs GPU_TEXTURE.
+    constexpr uint64_t kPreviewUsageMask =
+            static_cast<uint64_t>(BufferUsage::GPU_TEXTURE) |
+            static_cast<uint64_t>(BufferUsage::COMPOSER_OVERLAY);
+    constexpr uint64_t kExcludedUsageMask =
+            static_cast<uint64_t>(BufferUsage::VIDEO_ENCODER) | kPreviewUsageMask;
+    for (auto* s : streams) {
+        if (s->stream_type == CAMERA3_STREAM_OUTPUT &&
+            s->format == HAL_PIXEL_FORMAT_YCbCr_420_888 &&
+            s->data_space != HAL_DATASPACE_DEPTH &&
+            (static_cast<uint64_t>(s->usage) & kExcludedUsageMask) == 0 &&
+            (s->width > kMaxPreviewWidth || s->height > kMaxPreviewHeight)) {
+            s->usage |= static_cast<decltype(s->usage)>(BufferUsage::GPU_TEXTURE);
+        }
+    }
+}
+
+bool shouldWarmupDropQcomMcxRaw(bool isLogicalMultiCamera, uint32_t configuredRequestCount,
+                                const std::vector<StreamBuffer>& outputBuffers,
+                                const std::map<int, Camera3Stream>& streamMap) {
+    // MultiCameraSATNoGPU stalls if RAW is attached on the first 2 requests after
+    // configure_streams; drop RAW buffers on those frames when a non-RAW output exists.
+    if (!isLogicalMultiCamera || configuredRequestCount >= kMcxWarmupFrames ||
+        outputBuffers.size() <= 1) {
+        return false;
+    }
+    for (const auto& buf : outputBuffers) {
+        auto it = streamMap.find(buf.streamId);
+        if (it != streamMap.end() && !isRawFormat(it->second.format)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+NotifyMsg makeDroppedRawNotifyMsg(uint32_t frameNumber, int streamId) {
+    NotifyMsg msg;
+    ErrorMsg errorMsg{};
+    errorMsg.frameNumber = static_cast<int32_t>(frameNumber);
+    errorMsg.errorStreamId = streamId;
+    errorMsg.errorCode = ErrorCode::ERROR_BUFFER;
+    msg.set<NotifyMsg::Tag::error>(errorMsg);
+    return msg;
+}
+
+CaptureResult makeDroppedRawCaptureResult(uint32_t frameNumber, int streamId) {
+    CaptureResult dropResult{};
+    dropResult.frameNumber = static_cast<int32_t>(frameNumber);
+    dropResult.fmqResultSize = 0;
+    dropResult.partialResult = 0;
+    dropResult.inputBuffer.streamId = -1;
+    dropResult.outputBuffers.resize(1);
+    dropResult.outputBuffers[0].streamId = streamId;
+    dropResult.outputBuffers[0].bufferId = 0;
+    dropResult.outputBuffers[0].buffer = makeToAidlIfNotNull(nullptr);
+    dropResult.outputBuffers[0].status = BufferStatus::ERROR;
+    dropResult.outputBuffers[0].acquireFence = makeToAidlIfNotNull(nullptr);
+    dropResult.outputBuffers[0].releaseFence = makeToAidlIfNotNull(nullptr);
+    return dropResult;
 }
 
 }  // namespace android::hardware::camera::device::implementation

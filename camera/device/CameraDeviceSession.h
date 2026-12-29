@@ -193,6 +193,9 @@ class CameraDeviceSession : public BnCameraDeviceSession, protected camera3_call
 #ifdef CAMERA_SAMSUNG_METADATA
     int32_t mVendorRawWhiteLevel = 0;
 #endif
+#ifdef CAMERA_QCOM_COMPAT
+    std::atomic<uint32_t> mConfiguredRequestCount{0};
+#endif
 
     struct BufferHasher {
         size_t operator()(const buffer_handle_t& buf) const {
