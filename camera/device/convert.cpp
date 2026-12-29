@@ -29,6 +29,9 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#ifdef CAMERA_SET_PARAMETER
+#include "SamsungUtils.h"
+#endif
 #endif
 
 namespace android {
@@ -125,6 +128,20 @@ void applyUniHalStream(const Camera3Stream& stream, HalStream* out) {
     }
 }
 
+#ifdef CAMERA_SET_PARAMETER
+bool needsP010RecordingBuffer(const Camera3Stream& stream, const HalStream& out) {
+    if (stream.stream_type != CAMERA3_STREAM_OUTPUT ||
+        stream.mRequestedFormat != static_cast<int>(PixelFormat::IMPLEMENTATION_DEFINED) ||
+        out.overrideFormat != PixelFormat::IMPLEMENTATION_DEFINED ||
+        stream.reserved[0] || stream.reserved[1] ||
+        !(static_cast<uint64_t>(stream.usage) & static_cast<uint64_t>(BufferUsage::VIDEO_ENCODER))) {
+        return false;
+    }
+
+    return isTenBitHdrProfile(stream.dynamic_range_profile);
+}
+#endif
+
 }  // namespace
 #endif
 
@@ -152,8 +169,20 @@ void convertToAidl(const Camera3Stream* src, HalStream* dst) {
 
 void convertToAidl(const camera3_stream_configuration_t& src, std::vector<HalStream>* dst) {
     dst->resize(src.num_streams);
+#if defined(CAMERA_UNIHAL_SM8550) && defined(CAMERA_SET_PARAMETER)
+    const bool stabilized = isVideoStabilizationEnabled(src.session_parameters);
+#endif
     for (uint32_t i = 0; i < src.num_streams; i++) {
-        convertToAidl(static_cast<Camera3Stream*>(src.streams[i]), &dst->at(i));
+        const auto* stream = static_cast<const Camera3Stream*>(src.streams[i]);
+        auto& out = dst->at(i);
+        convertToAidl(stream, &out);
+#if defined(CAMERA_UNIHAL_SM8550) && defined(CAMERA_SET_PARAMETER)
+        // UniHAL's software scaler needs a 10-bit recording buffer even when
+        // no HalStream result is returned for the software-generated output.
+        if (stabilized && needsP010RecordingBuffer(*stream, out)) {
+            out.overrideFormat = PixelFormat::YCBCR_P010;
+        }
+#endif
     }
 }
 
