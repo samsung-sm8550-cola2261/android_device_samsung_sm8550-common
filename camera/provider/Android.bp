@@ -53,4 +53,13 @@ cc_binary {
     stem: "vendor.samsung.hardware.camera.provider-service_64",
     defaults: ["camera_service_aidl_defaults.samsung-sm8550"],
     init_rc: ["vendor.samsung.hardware.camera.provider-service_64.rc"],
+    srcs: select(soong_config_variable("samsungCameraVars", "unihal_scaler_fix"), {
+        true: ["UniHalScaler.cpp"],
+        default: [],
+    }),
+    // Export only the shim entry point for the dlopen'ed vendor scaler.
+    ldflags: select(soong_config_variable("samsungCameraVars", "unihal_scaler_fix"), {
+        true: ["-Wl,--export-dynamic-symbol=_ZN6unihal7imgproc11ResizeImageEPNS0_12YuvImageDataES2_i"],
+        default: [],
+    }),
 }
