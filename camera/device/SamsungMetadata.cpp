@@ -201,10 +201,57 @@ void translateVideoCharacteristics(CameraMetadata& metadata) {
     }
 }
 
+void translateAwbCharacteristics(CameraMetadata& metadata) {
+    camera_metadata_ro_entry_t capabilities{}, requestKeys{}, resultKeys{}, modes{}, vendorModes{};
+    const camera_metadata_t* buffer = metadata.getAndLock();
+    std::vector<uint8_t> available;
+    if (buffer &&
+        readEntry(buffer, ANDROID_REQUEST_AVAILABLE_CAPABILITIES, TYPE_BYTE, 1, &capabilities) &&
+        std::find(capabilities.data.u8, capabilities.data.u8 + capabilities.count,
+                  ANDROID_REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE) !=
+                capabilities.data.u8 + capabilities.count &&
+        readEntry(buffer, ANDROID_REQUEST_AVAILABLE_REQUEST_KEYS, TYPE_INT32, 1, &requestKeys) &&
+        contains(requestKeys, ANDROID_CONTROL_AWB_MODE) &&
+        readEntry(buffer, ANDROID_REQUEST_AVAILABLE_RESULT_KEYS, TYPE_INT32, 1, &resultKeys) &&
+        contains(resultKeys, ANDROID_CONTROL_AWB_MODE) &&
+        readEntry(buffer, ANDROID_CONTROL_AWB_AVAILABLE_MODES, TYPE_BYTE, 1, &modes) &&
+        findVendorInt32Entry(buffer, "samsung.android.control", "awbAvailableModes",
+                             &vendorModes)) {
+        available.assign(modes.data.u8, modes.data.u8 + modes.count);
+        // Only standard presets, never Samsung's private white balance modes.
+        constexpr uint8_t presets[] = {ANDROID_CONTROL_AWB_MODE_INCANDESCENT,
+                                       ANDROID_CONTROL_AWB_MODE_FLUORESCENT,
+                                       ANDROID_CONTROL_AWB_MODE_WARM_FLUORESCENT,
+                                       ANDROID_CONTROL_AWB_MODE_DAYLIGHT,
+                                       ANDROID_CONTROL_AWB_MODE_CLOUDY_DAYLIGHT,
+                                       ANDROID_CONTROL_AWB_MODE_TWILIGHT,
+                                       ANDROID_CONTROL_AWB_MODE_SHADE};
+        for (const uint8_t mode : presets) {
+            if (contains(vendorModes, mode) &&
+                std::find(available.begin(), available.end(), mode) == available.end()) {
+                available.push_back(mode);
+            }
+        }
+        if (available.size() == modes.count) {
+            available.clear();
+        }
+    }
+    metadata.unlock(buffer);
+    if (!available.empty()) {
+        CameraMetadata updated(metadata);
+        if (!updated.isEmpty() &&
+            updated.update(ANDROID_CONTROL_AWB_AVAILABLE_MODES, available.data(),
+                           available.size()) == OK) {
+            metadata.swap(updated);
+        }
+    }
+}
+
 }  // namespace
 
 void translateSamsungCharacteristics(CameraMetadata& metadata) {
     translateVideoCharacteristics(metadata);
+    translateAwbCharacteristics(metadata);
 }
 
 }  // namespace android::hardware::camera::device::implementation
