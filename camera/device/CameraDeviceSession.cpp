@@ -17,6 +17,10 @@
 #include "SamsungMetadata.h"
 #endif
 
+#ifdef CAMERA_QCOM_COMPAT
+#include "QcomCompat.h"
+#endif
+
 #include <SamsungCameraModule.h>
 #include <aidl/android/hardware/camera/device/ErrorMsg.h>
 #include <aidl/android/hardware/camera/device/ShutterMsg.h>
@@ -1621,6 +1625,12 @@ status_t CameraDeviceSession::constructCaptureResult(CaptureResult& result,
 #ifdef CAMERA_SAMSUNG_METADATA
         sanitizeSamsungCaptureResult(hal_result->result, &mOverridenResult, &resultOverriden,
                                      mVendorRawWhiteLevel);
+#endif
+
+#ifdef CAMERA_QCOM_COMPAT
+        if (mPhysicalCameraIds.size() > 1) {
+            stripActivePhysicalId(hal_result->result, &mOverridenResult, &resultOverriden);
+        }
 #endif
 
         if (resultOverriden) {

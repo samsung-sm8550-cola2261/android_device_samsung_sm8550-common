@@ -13,6 +13,10 @@
 #include "SamsungMetadata.h"
 #endif
 
+#ifdef CAMERA_QCOM_COMPAT
+#include "QcomCompat.h"
+#endif
+
 #include <cutils/trace.h>
 
 namespace android {
@@ -86,6 +90,9 @@ ndk::ScopedAStatus CameraDevice::getCameraCharacteristics(CameraMetadata* _aidl_
                 metadata.update(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL, &torchStrengthLevels, 1);
             }
 
+#ifdef CAMERA_QCOM_COMPAT
+            stripLogicalMultiCameraCharacteristics(metadata);
+#endif
 #ifdef CAMERA_SAMSUNG_METADATA
             translateSamsungCharacteristics(metadata);
 #endif
