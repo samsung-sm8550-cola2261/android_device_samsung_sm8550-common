@@ -9,6 +9,10 @@
 #include "CameraDevice.h"
 #include "convert.h"
 
+#ifdef CAMERA_SAMSUNG_METADATA
+#include "SamsungMetadata.h"
+#endif
+
 #include <cutils/trace.h>
 
 namespace android {
@@ -82,6 +86,9 @@ ndk::ScopedAStatus CameraDevice::getCameraCharacteristics(CameraMetadata* _aidl_
                 metadata.update(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL, &torchStrengthLevels, 1);
             }
 
+#ifdef CAMERA_SAMSUNG_METADATA
+            translateSamsungCharacteristics(metadata);
+#endif
             const camera_metadata_t* buffer = metadata.getAndLock();
             convertToAidl(buffer, _aidl_return);
             metadata.unlock(buffer);
@@ -119,7 +126,19 @@ ndk::ScopedAStatus CameraDevice::getPhysicalCameraCharacteristics(
                 camera_metadata_t* physicalInfo = nullptr;
                 int ret = mModule->getPhysicalCameraInfo((int)id, &physicalInfo);
                 if (ret == OK) {
+#ifdef CAMERA_SAMSUNG_METADATA
+                    common::helper::CameraMetadata metadata;
+                    metadata = physicalInfo;
+                    if (metadata.isEmpty()) {
+                        return fromStatus(Status::INTERNAL_ERROR);
+                    }
+                    translateSamsungCharacteristics(metadata);
+                    const camera_metadata_t* buffer = metadata.getAndLock();
+                    convertToAidl(buffer, _aidl_return);
+                    metadata.unlock(buffer);
+#else
                     convertToAidl(physicalInfo, _aidl_return);
+#endif
                 } else if (ret == -EINVAL) {
                     ALOGE("%s: %s is not a valid physical camera Id outside of getCameraIdList()",
                           __FUNCTION__, in_physicalCameraId.c_str());

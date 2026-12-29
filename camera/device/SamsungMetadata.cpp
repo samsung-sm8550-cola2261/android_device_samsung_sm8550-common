@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: Apache-2.0
+
+#include "SamsungMetadata.h"
+#include "SamsungUtils.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
+#include <system/camera_metadata.h>
+#include <system/graphics.h>
+
+namespace android::hardware::camera::device::implementation {
+namespace {
+
+using common::helper::CameraMetadata;
+
+constexpr int32_t kVideoFps = 60;
+constexpr int64_t kVideoFrameDuration = 1000000000LL / kVideoFps;
+constexpr size_t kVideoConfigSize = 6;
+constexpr size_t kStreamConfigSize = 4;
+constexpr size_t kSensorModeSize = 3;
+constexpr size_t kSensorModeHeaderSize = 2;
+
+struct Size {
+    int32_t width;
+    int32_t height;
+};
+
+// Companion preview sizes for FHD60 recording. availablePreviewStreamConfigurations
+// also lists high-res sizes, so we cannot promote the whole preview table blindly.
+constexpr Size kCompanionPreviewSizes[] = {
+        {1440, 1080},
+        {1280, 720},
+};
+
+bool isCompanionPreviewSize(Size size) {
+    for (const auto& candidate : kCompanionPreviewSizes) {
+        if (candidate.width == size.width && candidate.height == size.height) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool readEntry(const camera_metadata_t* metadata, uint32_t tag, uint8_t type, size_t stride,
+               camera_metadata_ro_entry_t* entry) {
+    return find_camera_metadata_ro_entry(metadata, tag, entry) == 0 && entry->type == type &&
+           entry->count != 0 && entry->count % stride == 0;
+}
+
+bool contains(const camera_metadata_ro_entry_t& entry, int32_t value) {
+    return std::find(entry.data.i32, entry.data.i32 + entry.count, value) !=
+           entry.data.i32 + entry.count;
+}
+
+bool supportsSensorMode(const camera_metadata_ro_entry_t& modes, Size size) {
+    for (size_t i = kSensorModeHeaderSize; i < modes.count; i += kSensorModeSize) {
+        const auto* mode = modes.data.i32 + i;
+        if (mode[0] >= size.width && mode[1] >= size.height && mode[2] == kVideoFps) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool hasPrivateOutput(const camera_metadata_ro_entry_t& streams, Size size) {
+    for (size_t i = 0; i < streams.count; i += kStreamConfigSize) {
+        const auto* stream = streams.data.i32 + i;
+        if (stream[0] == HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED &&
+            stream[1] == size.width && stream[2] == size.height &&
+            stream[3] == ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS_OUTPUT) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool hasFixedVideoFps(const camera_metadata_ro_entry_t& video, Size size) {
+    for (size_t i = 0; i < video.count; i += kVideoConfigSize) {
+        const auto* config = video.data.i32 + i;
+        if (config[0] == size.width && config[1] == size.height &&
+            config[2] == kVideoFps && config[3] == kVideoFps) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool hasFpsRange(const std::vector<int32_t>& ranges, int32_t lower, int32_t upper) {
+    for (size_t i = 0; i < ranges.size(); i += 2) {
+        if (ranges[i] == lower && ranges[i + 1] == upper) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool collectVideoMetadata(const camera_metadata_t* metadata, std::vector<int32_t>* ranges,
+                          std::vector<int64_t>* durations) {
+    camera_metadata_ro_entry_t capabilities{}, requestKeys{}, sessionKeys{}, fps{}, streams{},
+            minDurations{}, video{}, modes{}, preview{};
+    // Requiring Qualcomm's SensorModeTable safely no-ops on Exynos/non-QCOM devices.
+    if (!readEntry(metadata, ANDROID_REQUEST_AVAILABLE_CAPABILITIES, TYPE_BYTE, 1, &capabilities) ||
+        std::find(capabilities.data.u8, capabilities.data.u8 + capabilities.count,
+                  ANDROID_REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE) ==
+                capabilities.data.u8 + capabilities.count ||
+        !readEntry(metadata, ANDROID_REQUEST_AVAILABLE_REQUEST_KEYS, TYPE_INT32, 1, &requestKeys) ||
+        !contains(requestKeys, ANDROID_CONTROL_AE_TARGET_FPS_RANGE) ||
+        !readEntry(metadata, ANDROID_REQUEST_AVAILABLE_SESSION_KEYS, TYPE_INT32, 1, &sessionKeys) ||
+        !contains(sessionKeys, ANDROID_CONTROL_AE_TARGET_FPS_RANGE) ||
+        !readEntry(metadata, ANDROID_CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES, TYPE_INT32, 2, &fps) ||
+        !readEntry(metadata, ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS, TYPE_INT32,
+                   kStreamConfigSize, &streams) ||
+        !readEntry(metadata, ANDROID_SCALER_AVAILABLE_MIN_FRAME_DURATIONS, TYPE_INT64,
+                   kStreamConfigSize, &minDurations) ||
+        !findVendorInt32Entry(metadata, "samsung.android.scaler", "availableVideoConfigurations",
+                              &video) || video.count == 0 || video.count % kVideoConfigSize != 0 ||
+        !findVendorInt32Entry(metadata, "org.quic.camera2.sensormode.info", "SensorModeTable",
+                              &modes) || modes.count < kSensorModeHeaderSize ||
+        modes.data.i32[0] <= 0 ||
+        modes.data.i32[1] != static_cast<int32_t>(kSensorModeSize) ||
+        (modes.count - kSensorModeHeaderSize) % kSensorModeSize != 0 ||
+        static_cast<size_t>(modes.data.i32[0]) !=
+                (modes.count - kSensorModeHeaderSize) / kSensorModeSize) {
+        return false;
+    }
+
+    const bool hasPreviewTable =
+            findVendorInt32Entry(metadata, "samsung.android.scaler",
+                                 "availablePreviewStreamConfigurations", &preview) &&
+            preview.count % kStreamConfigSize == 0;
+
+    // Only promote normal PRIVATE video outputs. The shared Samsung video table
+    // alone is not sufficient evidence for an individual camera's capabilities.
+    const Size fullHd{1920, 1080};
+    const bool hasFullHd60 = hasFixedVideoFps(video, fullHd) &&
+            hasPrivateOutput(streams, fullHd) && supportsSensorMode(modes, fullHd);
+    bool hasVideoOutput = false;
+    bool hasVariableRange = false;
+    durations->assign(minDurations.data.i64, minDurations.data.i64 + minDurations.count);
+    for (size_t i = 0; i < durations->size(); i += kStreamConfigSize) {
+        auto* duration = durations->data() + i;
+        if (duration[0] != HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED ||
+            duration[1] <= 0 || duration[1] > INT32_MAX ||
+            duration[2] <= 0 || duration[2] > INT32_MAX || duration[3] <= 0) {
+            continue;
+        }
+        const Size size{static_cast<int32_t>(duration[1]), static_cast<int32_t>(duration[2])};
+        if (!hasPrivateOutput(streams, size) || !supportsSensorMode(modes, size)) {
+            continue;
+        }
+        if (hasFixedVideoFps(video, size)) {
+            hasVideoOutput = true;
+            for (size_t j = 0; j < video.count; j += kVideoConfigSize) {
+                const auto* config = video.data.i32 + j;
+                if (config[0] == size.width && config[1] == size.height &&
+                    config[2] == 15 && config[3] == kVideoFps) {
+                    hasVariableRange = true;
+                }
+            }
+        } else {
+            if (!hasFullHd60 || !hasPreviewTable || !hasPrivateOutput(preview, size) ||
+                !isCompanionPreviewSize(size)) {
+                continue;
+            }
+        }
+        duration[3] = std::min(duration[3], kVideoFrameDuration);
+    }
+    if (!hasVideoOutput) {
+        return false;
+    }
+
+    ranges->assign(fps.data.i32, fps.data.i32 + fps.count);
+    if (hasVariableRange && !hasFpsRange(*ranges, 15, kVideoFps)) {
+        ranges->insert(ranges->end(), {15, kVideoFps});
+    }
+    if (!hasFpsRange(*ranges, kVideoFps, kVideoFps)) {
+        ranges->insert(ranges->end(), {kVideoFps, kVideoFps});
+    }
+    return true;
+}
+
+void translateVideoCharacteristics(CameraMetadata& metadata) {
+    std::vector<int32_t> ranges;
+    std::vector<int64_t> durations;
+    const camera_metadata_t* buffer = metadata.getAndLock();
+    const bool valid = buffer && collectVideoMetadata(buffer, &ranges, &durations);
+    metadata.unlock(buffer);
+    if (!valid) {
+        return;
+    }
+
+    CameraMetadata updated(metadata);
+    if (!updated.isEmpty() &&
+        updated.update(ANDROID_CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES, ranges.data(),
+                       ranges.size()) == OK &&
+        updated.update(ANDROID_SCALER_AVAILABLE_MIN_FRAME_DURATIONS, durations.data(),
+                       durations.size()) == OK) {
+        metadata.swap(updated);
+    }
+}
+
+}  // namespace
+
+void translateSamsungCharacteristics(CameraMetadata& metadata) {
+    translateVideoCharacteristics(metadata);
+}
+
+}  // namespace android::hardware::camera::device::implementation
