@@ -66,8 +66,11 @@ ndk::ScopedAStatus CameraDevice::getCameraCharacteristics(CameraMetadata* _aidl_
         struct camera_info info;
         int ret = mModule->getCameraInfo(mCameraIdInt, &info);
         if (ret == OK && info.static_camera_characteristics != NULL) {
-            common::helper::CameraMetadata metadata =
-                    (camera_metadata_t*)info.static_camera_characteristics;
+            common::helper::CameraMetadata metadata;
+            metadata = info.static_camera_characteristics;
+            if (metadata.isEmpty()) {
+                return fromStatus(Status::INTERNAL_ERROR);
+            }
             camera_metadata_entry_t entry = metadata.find(ANDROID_FLASH_INFO_AVAILABLE);
             if (entry.count > 0 && *entry.data.u8 != 0 &&
                 mModule->isSetTorchModeStrengthSupported()) {
@@ -79,7 +82,9 @@ ndk::ScopedAStatus CameraDevice::getCameraCharacteristics(CameraMetadata* _aidl_
                 metadata.update(ANDROID_FLASH_INFO_STRENGTH_MAXIMUM_LEVEL, &torchStrengthLevels, 1);
             }
 
-            convertToAidl(metadata.release(), _aidl_return);
+            const camera_metadata_t* buffer = metadata.getAndLock();
+            convertToAidl(buffer, _aidl_return);
+            metadata.unlock(buffer);
         } else {
             ALOGE("%s: get camera info failed!", __FUNCTION__);
             status = Status::INTERNAL_ERROR;
