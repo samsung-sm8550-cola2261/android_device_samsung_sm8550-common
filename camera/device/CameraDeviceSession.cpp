@@ -1072,9 +1072,17 @@ bool CameraDeviceSession::preProcessConfigurationLocked(
         // It is possible for the entry in 'mStreamMap' to get initialized by an older
         // HIDL API. Make sure that the physical id is always initialized when using
         // a more recent API call.
-        mStreamMap[id].physical_camera_id = mPhysicalCameraIdMap[id].c_str();
+        auto& stream = mStreamMap[id];
+        stream.physical_camera_id = mPhysicalCameraIdMap[id].c_str();
+#ifdef CAMERA_UNIHAL_SM8550
+        // Refresh vendor fields when reusing a stream as well as on creation.
+        stream.mRequestedFormat = static_cast<int>(requestedConfiguration.streams[i].format);
+        stream.dynamic_range_profile = static_cast<int32_t>(
+                requestedConfiguration.streams[i].dynamicRangeProfile);
+        stream.stream_use_case = static_cast<uint64_t>(requestedConfiguration.streams[i].useCase);
+#endif
 
-        (*streams)[i] = &mStreamMap[id];
+        (*streams)[i] = &stream;
     }
 
     if (mFreeBufEarly) {

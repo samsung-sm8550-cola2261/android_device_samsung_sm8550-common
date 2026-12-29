@@ -25,6 +25,12 @@
 #include <aidl/android/hardware/graphics/common/PixelFormat.h>
 #include <hardware/camera_common.h>
 
+#ifdef CAMERA_UNIHAL_SM8550
+#include <cstddef>
+#include <cstring>
+#include <limits>
+#endif
+
 namespace android {
 namespace hardware {
 namespace camera {
@@ -67,6 +73,61 @@ bool convertFromAidl(const CameraMetadata& src, const camera_metadata_t** dst) {
     return true;
 }
 
+#ifdef CAMERA_UNIHAL_SM8550
+namespace {
+
+// UniHAL's separate HalStream result (unihal_android.so accessors).
+struct UniHalStream {
+    uint32_t reserved;
+    int32_t format;
+    uint64_t producerUsage;
+    uint64_t consumerUsage;
+    uint32_t maxBuffers;
+    uint32_t padding;
+};
+static_assert(sizeof(UniHalStream) == 0x20);
+static_assert(offsetof(UniHalStream, format) == 0x4);
+static_assert(offsetof(UniHalStream, producerUsage) == 0x8);
+static_assert(offsetof(UniHalStream, consumerUsage) == 0x10);
+static_assert(offsetof(UniHalStream, maxBuffers) == 0x18);
+
+void applyUniHalStream(const Camera3Stream& stream, HalStream* out) {
+    const bool output = stream.stream_type == CAMERA3_STREAM_OUTPUT;
+    const bool input = stream.stream_type == CAMERA3_STREAM_INPUT;
+    const bool allowFormatOverride = output &&
+            stream.mRequestedFormat == static_cast<int>(PixelFormat::IMPLEMENTATION_DEFINED);
+
+    if (!allowFormatOverride) {
+        out->overrideFormat = static_cast<PixelFormat>(stream.mRequestedFormat);
+    }
+
+    // The vendor owns this result. GetHalStream() checks slot 0, then slot 1.
+    const void* result = stream.reserved[0] ? stream.reserved[0] : stream.reserved[1];
+    if (!result) {
+        return;
+    }
+
+    UniHalStream negotiated;
+    std::memcpy(&negotiated, result, sizeof(negotiated));
+
+    // Zero-valued fields are also used by UniHAL when only the legacy fields are populated.
+    if (allowFormatOverride && negotiated.format != 0) {
+        out->overrideFormat = static_cast<PixelFormat>(negotiated.format);
+    }
+    if (output && negotiated.producerUsage != 0) {
+        out->producerUsage = static_cast<BufferUsage>(negotiated.producerUsage);
+    } else if (input && negotiated.consumerUsage != 0) {
+        out->consumerUsage = static_cast<BufferUsage>(negotiated.consumerUsage);
+    }
+    if (negotiated.maxBuffers != 0 &&
+        negotiated.maxBuffers <= static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
+        out->maxBuffers = static_cast<int32_t>(negotiated.maxBuffers);
+    }
+}
+
+}  // namespace
+#endif
+
 void convertToAidl(const Camera3Stream* src, HalStream* dst) {
     dst->overrideDataSpace = (Dataspace)src->data_space;
     dst->id = src->mId;
@@ -84,6 +145,9 @@ void convertToAidl(const Camera3Stream* src, HalStream* dst) {
         //  bi-directional stream to AIDL.
         ALOGW("%s: Stream type %d is not currently supported!", __FUNCTION__, src->stream_type);
     }
+#ifdef CAMERA_UNIHAL_SM8550
+    applyUniHalStream(*src, dst);
+#endif
 }
 
 void convertToAidl(const camera3_stream_configuration_t& src, std::vector<HalStream>* dst) {
@@ -97,6 +161,7 @@ void convertFromAidl(const Stream& src, Camera3Stream* dst) {
     dst->mId = src.id;
 #ifdef CAMERA_UNIHAL_SM8550
     dst->stream_id = src.id;
+    dst->mRequestedFormat = static_cast<int>(src.format);
 #endif
     dst->stream_type = (int)src.streamType;
     dst->width = src.width;

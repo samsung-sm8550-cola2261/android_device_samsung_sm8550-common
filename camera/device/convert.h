@@ -38,6 +38,10 @@ namespace implementation {
 // fromt a downcasted camera3_stream
 struct Camera3Stream : public camera3_stream {
     int mId;
+#ifdef CAMERA_UNIHAL_SM8550
+    // Preserve the framework format across vendor stream negotiation.
+    int mRequestedFormat;
+#endif
 };
 
 using ::aidl::android::hardware::camera::common::Status;
