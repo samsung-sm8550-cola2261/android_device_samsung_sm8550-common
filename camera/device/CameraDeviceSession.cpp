@@ -13,6 +13,10 @@
 #include "SamsungParameters.h"
 #endif
 
+#ifdef CAMERA_SAMSUNG_METADATA
+#include "SamsungMetadata.h"
+#endif
+
 #include <SamsungCameraModule.h>
 #include <aidl/android/hardware/camera/device/ErrorMsg.h>
 #include <aidl/android/hardware/camera/device/ShutterMsg.h>
@@ -160,6 +164,10 @@ CameraDeviceSession::CameraDeviceSession(camera3_device_t* device,
     }
 
     (void)SamsungCameraModule::isLogicalMultiCamera(mDeviceInfo, &mPhysicalCameraIds);
+
+#ifdef CAMERA_SAMSUNG_METADATA
+    mVendorRawWhiteLevel = resolveVendorRawWhiteLevel(deviceInfo);
+#endif
 
     mInitFail = initialize();
 }
@@ -1609,6 +1617,11 @@ status_t CameraDeviceSession::constructCaptureResult(CaptureResult& result,
                 mInflightAETriggerOverrides.erase(frameNumber);
             }
         }
+
+#ifdef CAMERA_SAMSUNG_METADATA
+        sanitizeSamsungCaptureResult(hal_result->result, &mOverridenResult, &resultOverriden,
+                                     mVendorRawWhiteLevel);
+#endif
 
         if (resultOverriden) {
             const camera_metadata_t* metaBuffer = mOverridenResult.getAndLock();

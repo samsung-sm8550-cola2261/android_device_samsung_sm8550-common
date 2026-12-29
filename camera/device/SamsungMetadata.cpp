@@ -4,6 +4,7 @@
 #include "SamsungUtils.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -289,13 +290,106 @@ void pruneMissingCharacteristicsKeys(CameraMetadata& metadata) {
     }
 }
 
+void translateRawBitDepthCharacteristics(CameraMetadata& metadata) {
+    // Some Samsung sensors emit narrower-bit RAW16 (e.g. 10-bit) than the standard
+    // static white/black levels; align both using samsung.android.sensor.info.whiteLevel.
+    int32_t vendorWhite = 0;
+    int32_t newBlack[4]{};
+    {
+        const camera_metadata_t* buffer = metadata.getAndLock();
+        if (buffer != nullptr) {
+            const int32_t resolved = resolveVendorRawWhiteLevel(buffer);
+            camera_metadata_ro_entry_t whiteLevel{}, blackLevel{};
+            if (resolved > 0 &&
+                readEntry(buffer, ANDROID_SENSOR_INFO_WHITE_LEVEL, TYPE_INT32, 1, &whiteLevel) &&
+                whiteLevel.count == 1 &&
+                readEntry(buffer, ANDROID_SENSOR_BLACK_LEVEL_PATTERN, TYPE_INT32, 4, &blackLevel) &&
+                blackLevel.count == 4) {
+                const int64_t staticRange = static_cast<int64_t>(whiteLevel.data.i32[0]) + 1;
+                const int64_t vendorRange = static_cast<int64_t>(resolved) + 1;
+                for (size_t i = 0; i < 4; ++i) {
+                    newBlack[i] = static_cast<int32_t>(
+                            (static_cast<int64_t>(blackLevel.data.i32[i]) * vendorRange +
+                             staticRange / 2) /
+                            staticRange);
+                }
+                vendorWhite = resolved;
+            }
+            metadata.unlock(buffer);
+        }
+    }
+    if (vendorWhite <= 0) {
+        return;
+    }
+
+    CameraMetadata updated(metadata);
+    if (!updated.isEmpty() &&
+        updated.update(ANDROID_SENSOR_INFO_WHITE_LEVEL, &vendorWhite, 1) == OK &&
+        updated.update(ANDROID_SENSOR_BLACK_LEVEL_PATTERN, newBlack, 4) == OK) {
+        metadata.swap(updated);
+    }
+}
+
 }  // namespace
 
 void translateSamsungCharacteristics(CameraMetadata& metadata) {
     translateVideoCharacteristics(metadata);
     translateAwbCharacteristics(metadata);
+    translateRawBitDepthCharacteristics(metadata);
     // Keep last so any tags removed earlier are also pruned from the advertised key list.
     pruneMissingCharacteristicsKeys(metadata);
+}
+
+int32_t resolveVendorRawWhiteLevel(const camera_metadata_t* characteristics) {
+    if (!characteristics) {
+        return 0;
+    }
+    camera_metadata_ro_entry_t whiteLevel{}, vendorWhiteLevel{};
+    if (!readEntry(characteristics, ANDROID_SENSOR_INFO_WHITE_LEVEL, TYPE_INT32, 1, &whiteLevel) ||
+        whiteLevel.count != 1 ||
+        !findVendorInt32Entry(characteristics, "samsung.android.sensor.info", "whiteLevel",
+                              &vendorWhiteLevel) ||
+        vendorWhiteLevel.count != 1) {
+        return 0;
+    }
+    const int32_t staticWhite = whiteLevel.data.i32[0];
+    const int32_t vendorWhite = vendorWhiteLevel.data.i32[0];
+    return (vendorWhite > 0 && staticWhite > vendorWhite) ? vendorWhite : 0;
+}
+
+void sanitizeSamsungCaptureResult(const camera_metadata_t* rawResult,
+                                  CameraMetadata* overridenResult, bool* resultOverriden,
+                                  int32_t vendorRawWhiteLevel) {
+    if (!rawResult || !overridenResult || !resultOverriden || vendorRawWhiteLevel <= 0) {
+        return;
+    }
+
+    camera_metadata_ro_entry_t dynWhite{}, dynBlack{};
+    if (find_camera_metadata_ro_entry(rawResult, ANDROID_SENSOR_DYNAMIC_WHITE_LEVEL, &dynWhite) ==
+                0 &&
+        dynWhite.type == TYPE_INT32 && dynWhite.count == 1 &&
+        dynWhite.data.i32[0] > vendorRawWhiteLevel &&
+        find_camera_metadata_ro_entry(rawResult, ANDROID_SENSOR_DYNAMIC_BLACK_LEVEL, &dynBlack) ==
+                0 &&
+        dynBlack.type == TYPE_FLOAT && dynBlack.count == 4) {
+        const float maxExpectedBlack = static_cast<float>(vendorRawWhiteLevel + 1) / 8.0f;
+        bool matchesVendorRange = true;
+        for (size_t i = 0; i < 4; ++i) {
+            const float b = dynBlack.data.f[i];
+            if (!std::isfinite(b) || b >= maxExpectedBlack) {
+                matchesVendorRange = false;
+                break;
+            }
+        }
+        if (matchesVendorRange) {
+            if (!*resultOverriden) {
+                overridenResult->clear();
+                overridenResult->append(rawResult);
+                *resultOverriden = true;
+            }
+            overridenResult->update(ANDROID_SENSOR_DYNAMIC_WHITE_LEVEL, &vendorRawWhiteLevel, 1);
+        }
+    }
 }
 
 }  // namespace android::hardware::camera::device::implementation

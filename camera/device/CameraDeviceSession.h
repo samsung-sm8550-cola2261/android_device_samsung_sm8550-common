@@ -190,6 +190,9 @@ class CameraDeviceSession : public BnCameraDeviceSession, protected camera3_call
 
     bool mInitFail;
     bool mFirstRequest = false;
+#ifdef CAMERA_SAMSUNG_METADATA
+    int32_t mVendorRawWhiteLevel = 0;
+#endif
 
     struct BufferHasher {
         size_t operator()(const buffer_handle_t& buf) const {
