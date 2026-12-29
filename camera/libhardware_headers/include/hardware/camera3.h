@@ -3582,7 +3582,8 @@ typedef struct camera3_device_ops {
                                        const camera_metadata_t* new_session_params);
 
     /* reserved for future use */
-#ifdef CAMERA_UNIHAL_SM8550
+#ifdef CAMERA_SET_PARAMETER
+    /* Samsung parameter extension in the first reserved operations slot. */
     int (*set_parameter)(const struct camera3_device*, const char*);
     void* reserved[5];
 #else

@@ -23,6 +23,9 @@ cc_defaults {
     }) + select(soong_config_variable("samsungCameraVars", "usage_64bit"), {
         true: ["-DCAMERA_64BIT_USAGE"],
         default: [],
+    }) + select(soong_config_variable("samsungCameraVars", "set_parameter"), {
+        true: ["-DCAMERA_SET_PARAMETER"],
+        default: [],
     }) + select(soong_config_variable("samsungCameraVars", "unihal_sm8550"), {
         true: ["-DCAMERA_UNIHAL_SM8550"],
         default: [],

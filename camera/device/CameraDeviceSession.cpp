@@ -9,6 +9,10 @@
 
 #include "CameraDeviceSession.h"
 
+#ifdef CAMERA_SET_PARAMETER
+#include "SamsungParameters.h"
+#endif
+
 #include <SamsungCameraModule.h>
 #include <aidl/android/hardware/camera/device/ErrorMsg.h>
 #include <aidl/android/hardware/camera/device/ShutterMsg.h>
@@ -55,7 +59,9 @@ static_assert(offsetof(camera3_capture_request_t, input_height) == 0x44);
 static_assert(sizeof(camera3_capture_result_t) == 0x50);
 // Device operations
 static_assert(sizeof(camera3_device_ops_t) == 0x80);
+#ifdef CAMERA_SET_PARAMETER
 static_assert(offsetof(camera3_device_ops_t, set_parameter) == 0x50);
+#endif
 #endif
 
 namespace android {
@@ -976,6 +982,10 @@ ndk::ScopedAStatus CameraDeviceSession::configureStreams(
     if (!preProcessConfigurationLocked(in_requestedConfiguration, &stream_list, &streams)) {
         return fromStatus(Status::INTERNAL_ERROR);
     }
+
+#ifdef CAMERA_SET_PARAMETER
+    configureSamsungParameters(mDevice, paramBuffer);
+#endif
 
     ATRACE_BEGIN("camera3->configure_streams");
     status_t ret = mDevice->ops->configure_streams(mDevice, &stream_list);
