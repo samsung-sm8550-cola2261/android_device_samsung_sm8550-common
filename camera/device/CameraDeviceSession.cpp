@@ -973,6 +973,13 @@ ndk::ScopedAStatus CameraDeviceSession::configureStreams(
         convertFromAidl(in_requestedConfiguration.sessionParams, &paramBuffer);
     }
 
+#ifdef CAMERA_SET_PARAMETER
+    if (!validateSamsungStreamConfiguration(in_requestedConfiguration, paramBuffer, mDeviceInfo,
+                                           mPhysicalCameraIds.size() > 1)) {
+        return fromStatus(Status::ILLEGAL_ARGUMENT);
+    }
+#endif
+
     camera3_stream_configuration_t stream_list{};
     // Block reading mStreamConfigCounter until configureStream returns
     Mutex::Autolock _sccl(mStreamConfigCounterLock);
@@ -984,7 +991,8 @@ ndk::ScopedAStatus CameraDeviceSession::configureStreams(
     }
 
 #ifdef CAMERA_SET_PARAMETER
-    configureSamsungParameters(mDevice, paramBuffer);
+    configureSamsungParameters(mDevice, in_requestedConfiguration, paramBuffer,
+                               mPhysicalCameraIds.size() > 1);
 #endif
 
     ATRACE_BEGIN("camera3->configure_streams");

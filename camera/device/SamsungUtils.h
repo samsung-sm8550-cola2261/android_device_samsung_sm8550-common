@@ -3,10 +3,36 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 
 #include <system/camera_metadata.h>
 
 namespace android::hardware::camera::device::implementation {
+
+inline bool findVendorInt32Entry(const camera_metadata_t* metadata, const char* section,
+                                 const char* name, camera_metadata_ro_entry_t* entry) {
+    if (!metadata) {
+        return false;
+    }
+    for (size_t i = 0; i < get_camera_metadata_entry_count(metadata); ++i) {
+        camera_metadata_ro_entry_t candidate{};
+        if (get_camera_metadata_ro_entry(metadata, i, &candidate) != 0 ||
+            candidate.tag < static_cast<uint32_t>(VENDOR_SECTION_START) ||
+            candidate.type != TYPE_INT32 || candidate.count == 0) {
+            continue;
+        }
+        const char* tagSection = get_camera_metadata_section_name(candidate.tag);
+        if (!tagSection || std::strcmp(tagSection, section) != 0) {
+            continue;
+        }
+        const char* tagName = get_camera_metadata_tag_name(candidate.tag);
+        if (tagName && std::strcmp(tagName, name) == 0) {
+            *entry = candidate;
+            return true;
+        }
+    }
+    return false;
+}
 
 inline bool isVideoStabilizationEnabled(const camera_metadata_t* metadata) {
     camera_metadata_ro_entry_t entry{};

@@ -25,6 +25,9 @@ cc_library_shared {
     cppflags: select(soong_config_variable("samsungCameraVars", "needs_hal_buffer_management"), {
         true: ["-DCAMERA_HAL_BUFFER_MANAGEMENT"],
         default: [],
+    }) + select(soong_config_variable("samsungCameraVars", "high_fps_package_hint"), {
+        true: ["-DCAMERA_HIGH_FPS_PACKAGE_HINT"],
+        default: [],
     }),
     shared_libs: [
         "android.hardware.camera.common-V1-ndk",
