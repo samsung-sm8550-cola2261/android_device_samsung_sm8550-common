@@ -330,6 +330,41 @@ void translateRawBitDepthCharacteristics(CameraMetadata& metadata) {
     }
 }
 
+void clampLensShadingMap(const camera_metadata_t* rawResult, CameraMetadata* overridenResult,
+                         bool* resultOverriden) {
+    camera_metadata_ro_entry_t lsmEntry{};
+    if (find_camera_metadata_ro_entry(rawResult, ANDROID_STATISTICS_LENS_SHADING_MAP, &lsmEntry) !=
+                0 ||
+        lsmEntry.type != TYPE_FLOAT || lsmEntry.count == 0) {
+        return;
+    }
+
+    bool needsClamp = false;
+    for (size_t i = 0; i < lsmEntry.count; ++i) {
+        const float v = lsmEntry.data.f[i];
+        if (!std::isfinite(v) || v < 1.0f) {
+            needsClamp = true;
+            break;
+        }
+    }
+    if (!needsClamp) {
+        return;
+    }
+
+    if (!*resultOverriden) {
+        overridenResult->clear();
+        overridenResult->append(rawResult);
+        *resultOverriden = true;
+    }
+    std::vector<float> clamped(lsmEntry.data.f, lsmEntry.data.f + lsmEntry.count);
+    for (float& v : clamped) {
+        if (!std::isfinite(v) || v < 1.0f) {
+            v = 1.0f;
+        }
+    }
+    overridenResult->update(ANDROID_STATISTICS_LENS_SHADING_MAP, clamped.data(), clamped.size());
+}
+
 }  // namespace
 
 void translateSamsungCharacteristics(CameraMetadata& metadata) {
@@ -360,7 +395,13 @@ int32_t resolveVendorRawWhiteLevel(const camera_metadata_t* characteristics) {
 void sanitizeSamsungCaptureResult(const camera_metadata_t* rawResult,
                                   CameraMetadata* overridenResult, bool* resultOverriden,
                                   int32_t vendorRawWhiteLevel) {
-    if (!rawResult || !overridenResult || !resultOverriden || vendorRawWhiteLevel <= 0) {
+    if (!rawResult || !overridenResult || !resultOverriden) {
+        return;
+    }
+
+    clampLensShadingMap(rawResult, overridenResult, resultOverriden);
+
+    if (vendorRawWhiteLevel <= 0) {
         return;
     }
 
