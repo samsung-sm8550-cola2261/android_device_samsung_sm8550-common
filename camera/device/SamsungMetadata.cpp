@@ -247,11 +247,55 @@ void translateAwbCharacteristics(CameraMetadata& metadata) {
     }
 }
 
+void appendKey(std::vector<int32_t>& keys, int32_t key) {
+    if (std::find(keys.begin(), keys.end(), key) == keys.end()) {
+        keys.push_back(key);
+    }
+}
+
+void pruneMissingCharacteristicsKeys(CameraMetadata& metadata) {
+    std::vector<int32_t> filteredKeys;
+    size_t removedCount = 0;
+    {
+        const camera_metadata_t* buffer = metadata.getAndLock();
+        if (buffer != nullptr) {
+            camera_metadata_ro_entry_t charKeys{};
+            if (readEntry(buffer, ANDROID_REQUEST_AVAILABLE_CHARACTERISTICS_KEYS, TYPE_INT32, 1,
+                          &charKeys)) {
+                filteredKeys.reserve(charKeys.count);
+                for (size_t i = 0; i < charKeys.count; ++i) {
+                    const int32_t tag = charKeys.data.i32[i];
+                    camera_metadata_ro_entry_t entry{};
+                    if (find_camera_metadata_ro_entry(buffer, static_cast<uint32_t>(tag), &entry) ==
+                        0) {
+                        appendKey(filteredKeys, tag);
+                    } else {
+                        ++removedCount;
+                    }
+                }
+            }
+            metadata.unlock(buffer);
+        }
+    }
+    if (removedCount == 0 || filteredKeys.empty()) {
+        return;
+    }
+
+    CameraMetadata updated(metadata);
+    if (!updated.isEmpty() &&
+        updated.update(ANDROID_REQUEST_AVAILABLE_CHARACTERISTICS_KEYS, filteredKeys.data(),
+                       filteredKeys.size()) == OK) {
+        metadata.swap(updated);
+    }
+}
+
 }  // namespace
 
 void translateSamsungCharacteristics(CameraMetadata& metadata) {
     translateVideoCharacteristics(metadata);
     translateAwbCharacteristics(metadata);
+    // Keep last so any tags removed earlier are also pruned from the advertised key list.
+    pruneMissingCharacteristicsKeys(metadata);
 }
 
 }  // namespace android::hardware::camera::device::implementation
