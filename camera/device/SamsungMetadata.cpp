@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
+#include <cutils/properties.h>
 #include <system/camera_metadata.h>
 #include <system/graphics.h>
 
@@ -365,12 +367,73 @@ void clampLensShadingMap(const camera_metadata_t* rawResult, CameraMetadata* ove
     overridenResult->update(ANDROID_STATISTICS_LENS_SHADING_MAP, clamped.data(), clamped.size());
 }
 
+constexpr float kDefaultZoomMax = 10.0f;
+constexpr float kPeriscopeZoomMax = 20.0f;
+constexpr float kHardExtendedZoomMax = 100.0f;
+
+float resolveZoomMax(float defaultMax, float minAllowed) {
+    char prop[PROPERTY_VALUE_MAX] = {};
+    float target = defaultMax;
+    if (property_get("persist.vendor.camera.zoom.max_ratio", prop, nullptr) > 0) {
+        char* end = nullptr;
+        const float parsed = std::strtof(prop, &end);
+        if (end != prop && *end == '\0' && std::isfinite(parsed)) {
+            target = parsed;
+        }
+    }
+    return std::clamp(target, minAllowed, kHardExtendedZoomMax);
+}
+
+void translateZoomRatioRange(CameraMetadata& metadata) {
+    // Vendor HAL clamps logical zoomRatioRange to 10x; keep non-periscope
+    // cameras at 10x and widen periscope cameras conservatively to 20x
+    // unless overridden by persist.vendor.camera.zoom.max_ratio.
+    float minZoom = 0.0f;
+    float oldMax = 0.0f;
+    float mapRatio = 0.0f;
+    bool eligible = false;
+
+    const camera_metadata_t* buffer = metadata.getAndLock();
+    if (buffer != nullptr) {
+        camera_metadata_ro_entry_t range{}, zoomMap{};
+        if (readEntry(buffer, ANDROID_CONTROL_ZOOM_RATIO_RANGE, TYPE_FLOAT, 2, &range) &&
+            range.count == 2) {
+            minZoom = range.data.f[0];
+            oldMax = range.data.f[1];
+            if (findVendorEntry(buffer, "samsung.android.scaler", "zoomMapRatio", TYPE_FLOAT,
+                                &zoomMap) &&
+                zoomMap.count == 1) {
+                mapRatio = zoomMap.data.f[0];
+            }
+            eligible = minZoom > 0.0f && minZoom < 1.0f && oldMax >= 10.0f;
+        }
+        metadata.unlock(buffer);
+    }
+    if (!eligible) {
+        return;
+    }
+
+    const float defaultMax = (mapRatio >= 15.0f) ? kPeriscopeZoomMax : kDefaultZoomMax;
+    const float newMax = resolveZoomMax(defaultMax, oldMax);
+    if (newMax <= oldMax) {
+        return;
+    }
+
+    const float updatedRange[2] = {minZoom, newMax};
+    CameraMetadata updated(metadata);
+    if (!updated.isEmpty() &&
+        updated.update(ANDROID_CONTROL_ZOOM_RATIO_RANGE, updatedRange, 2) == OK) {
+        metadata.swap(updated);
+    }
+}
+
 }  // namespace
 
 void translateSamsungCharacteristics(CameraMetadata& metadata) {
     translateVideoCharacteristics(metadata);
     translateAwbCharacteristics(metadata);
     translateRawBitDepthCharacteristics(metadata);
+    translateZoomRatioRange(metadata);
     // Keep last so any tags removed earlier are also pruned from the advertised key list.
     pruneMissingCharacteristicsKeys(metadata);
 }

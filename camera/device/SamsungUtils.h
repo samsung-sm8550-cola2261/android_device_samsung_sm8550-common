@@ -9,8 +9,9 @@
 
 namespace android::hardware::camera::device::implementation {
 
-inline bool findVendorInt32Entry(const camera_metadata_t* metadata, const char* section,
-                                 const char* name, camera_metadata_ro_entry_t* entry) {
+inline bool findVendorEntry(const camera_metadata_t* metadata, const char* section,
+                            const char* name, uint8_t type,
+                            camera_metadata_ro_entry_t* entry) {
     if (!metadata) {
         return false;
     }
@@ -18,7 +19,7 @@ inline bool findVendorInt32Entry(const camera_metadata_t* metadata, const char* 
         camera_metadata_ro_entry_t candidate{};
         if (get_camera_metadata_ro_entry(metadata, i, &candidate) != 0 ||
             candidate.tag < static_cast<uint32_t>(VENDOR_SECTION_START) ||
-            candidate.type != TYPE_INT32 || candidate.count == 0) {
+            candidate.type != type || candidate.count == 0) {
             continue;
         }
         const char* tagSection = get_camera_metadata_section_name(candidate.tag);
@@ -32,6 +33,11 @@ inline bool findVendorInt32Entry(const camera_metadata_t* metadata, const char* 
         }
     }
     return false;
+}
+
+inline bool findVendorInt32Entry(const camera_metadata_t* metadata, const char* section,
+                                 const char* name, camera_metadata_ro_entry_t* entry) {
+    return findVendorEntry(metadata, section, name, TYPE_INT32, entry);
 }
 
 inline bool isVideoStabilizationEnabled(const camera_metadata_t* metadata) {
