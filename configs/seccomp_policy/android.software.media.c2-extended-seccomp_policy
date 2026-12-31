@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: The LineageOS Project
+# SPDX-License-Identifier: Apache-2.0
+
+# Allowed by the stock Samsung Codec2 service policy
+bind: 1
+listen: 1
+setsockopt: 1
+sysinfo: 1
