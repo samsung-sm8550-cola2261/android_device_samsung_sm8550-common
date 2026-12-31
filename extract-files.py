@@ -63,7 +63,7 @@ blob_fixups: blob_fixups_user_type = {
         .regex_replace('<MediaCodecs>', '<Included>')
         .regex_replace('</MediaCodecs>', '</Included>'),
     'vendor/etc/media_codecs_dolby_audio.xml': blob_fixup()
-        .regex_replace('(?s)\\s*<!-- DOLBY_AC4 -->.*?<!-- DOLBY_AC4 END -->', ''),
+        .regex_replace('<Limit name="channel-count" max="21" />', '<Limit name="channel-count" max="16" />'),
     'vendor/etc/media_codecs_kalama.xml': blob_fixup()
         .regex_replace('.*media_codecs_(google_audio|google_c2|google_telephony|google_video|vendor_audio).*\n', '')
         .regex_replace(

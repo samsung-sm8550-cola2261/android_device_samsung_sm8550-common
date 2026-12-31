@@ -1,0 +1,27 @@
+//
+// SPDX-FileCopyrightText: The LineageOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+cc_binary {
+    name: "vendor.dolby.media.c2-service",
+    vendor: true,
+    relative_install_path: "hw",
+    init_rc: ["vendor.dolby.media.c2-service.rc"],
+    vintf_fragments: ["vendor.dolby.media.c2.xml"],
+
+    defaults: [
+        "libcodec2-hidl-defaults",
+    ],
+
+    srcs: [
+        "vendor.cpp",
+    ],
+
+    shared_libs: [
+        "libavservices_minijail",
+        "libbinder",
+        "libcodec2_hidl@1.0",
+        "//vendor/samsung/sm8550-common:libcodec2_store_dolby",
+    ],
+}

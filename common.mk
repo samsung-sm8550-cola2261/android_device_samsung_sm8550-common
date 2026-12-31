@@ -268,7 +268,8 @@ PRODUCT_COPY_FILES += \
     $(AUDIO_HAL_DIR)/configs/common/codec2/service/1.0/c2audio.vendor.ext-arm64.policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/c2audio.vendor.ext-arm64.policy
 
 PRODUCT_PACKAGES += \
-    android.software.media.c2-service.samsung
+    android.software.media.c2-service.samsung \
+    vendor.dolby.media.c2-service
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/seccomp_policy/android.software.media.c2-extended-seccomp_policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/android.software.media.c2-extended-seccomp_policy

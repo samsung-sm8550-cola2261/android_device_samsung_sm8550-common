@@ -573,8 +573,15 @@ vendor/lib64/libvmfilexfer.so|8520a88db5dedc1a7226be4b3aeb7e6bef6d4dce
 # Dolby
 vendor/etc/dax3_media_codecs_dolby_audio.xml
 vendor/etc/media_codecs_dolby_audio.xml
-vendor/lib64/libcodec2_soft_eac3dec.so
-vendor/lib64/libdeccfg.so
+
+# Dolby - from pdx237 sssi-user 14 67.1.A.2.229 1 release-keys
+vendor/lib64/libcodec2_soft_ac4dec.so|9b00e0d1a072fa523c1f0c1aabda58703259269d
+vendor/lib64/libcodec2_soft_ddpdec.so|96d786d3aba1943fcfecdb00bad5a28d5bd8f6bd
+vendor/lib64/libcodec2_soft_dolby.so|2856111922898f65e522b24b03c5a1dccf3e59de
+vendor/lib64/libcodec2_store_dolby.so|37dab034d10c78443b0cdb16df62a0664c53c4eb
+vendor/lib64/libdapparamstorage.so|a09b0b02ed61e96e6760102ed6c85c89e6b3f1a7
+vendor/lib64/libdeccfg.so|1a3392c530cb36c728a1cc1d18619c7444cde248
+vendor/lib64/vendor.dolby.hardware.dms@2.0.so|1c6b82e7da2d3e6ba712f9c9e7f96178280361de
 
 # ESE
 vendor/lib64/vendor.qti.esepowermanager@1.0.so
